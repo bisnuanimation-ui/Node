@@ -1,12 +1,35 @@
-import { ArrowUpRight, Copy, Check, Globe, Loader2, Search } from 'lucide-react';
-import { FormEvent, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Film,
+  Globe,
+  Image as ImageIcon,
+  Loader2,
+  RefreshCw,
+  Search,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import { FormEvent, useEffect, useState } from 'react';
 import { StudioLang } from '../types/studio';
+import { getAndroidNativeBridge } from '../utils/galleryStore';
 
 interface SearchResultItem {
   title: string;
   url: string;
   domain: string;
   snippet: string;
+}
+
+interface ExtractedMediaItem {
+  url: string;
+  kind: 'image' | 'video' | 'file';
+  label: string;
+  filename: string;
 }
 
 interface GoogleSearchViewProps {
@@ -17,18 +40,30 @@ interface GoogleSearchViewProps {
 const QUICK_QUERIES_BN = [
   'ভাইরাল রিলস বাংলা হুক লাইন',
   'CapCut ট্রেন্ডিং টেক্সট আইডিয়া',
-  'ইসলামিক ও মোটিভেশনাল ক্যাপশন',
-  'ভ্লগ ভিডিও ইন্ট্রো টেক্সট',
+  'https://pexels.com',
+  'https://pixabay.com',
 ];
 
 const QUICK_QUERIES_EN = [
   'Viral Reels hook lines',
   'CapCut trending text ideas',
-  'Minimal cinematic title quotes',
-  'Short video outro call to action',
+  'https://pexels.com',
+  'https://pixabay.com',
 ];
 
+function normalizeAsUrlIfDomain(input: string): string | null {
+  const trimmed = input.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (!/\s/.test(trimmed) && /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return null;
+}
+
 export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProps) {
+  const nativeBridge = getAndroidNativeBridge();
+  const isNative = Boolean(nativeBridge?.isNativeAndroid?.());
+
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [summary, setSummary] = useState('');
@@ -36,21 +71,157 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
   const [error, setError] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
+  // Embedded In-App Browser state
+  const [browserUrl, setBrowserUrl] = useState<string | null>(null);
+  const [browserHistory, setBrowserHistory] = useState<string[]>([]);
+  const [browserTitle, setBrowserTitle] = useState<string>('');
+  const [browserTab, setBrowserTab] = useState<'page' | 'media'>('page');
+  const [browserReloadSeed, setBrowserReloadSeed] = useState(0);
+  const [extractLoading, setExtractLoading] = useState(false);
+  const [extractedMedia, setExtractedMedia] = useState<ExtractedMediaItem[]>([]);
+  const [downloadToast, setDownloadToast] = useState<string | null>(null);
+
+  const loadBrowserExtract = async (urlToLoad: string) => {
+    setExtractLoading(true);
+    try {
+      const res = await fetch(`/api/browse-extract?url=${encodeURIComponent(urlToLoad)}`);
+      if (!res.ok) {
+        setExtractedMedia([]);
+        return;
+      }
+      const data = (await res.json()) as {
+        finalUrl?: string;
+        title?: string;
+        isDirectMedia?: boolean;
+        media?: ExtractedMediaItem[];
+      };
+      if (data.title) setBrowserTitle(data.title);
+      const list = Array.isArray(data.media) ? data.media : [];
+      setExtractedMedia(list);
+      if (data.isDirectMedia && list.length > 0) {
+        setBrowserTab('media');
+      }
+    } catch {
+      setExtractedMedia([]);
+    } finally {
+      setExtractLoading(false);
+    }
+  };
+
+  const openUrlInApp = (targetUrl: string, pushHistory = true) => {
+    if (isNative && typeof nativeBridge?.openInAppBrowser === 'function') {
+      nativeBridge.openInAppBrowser(targetUrl);
+      return;
+    }
+    if (pushHistory && browserUrl && browserUrl !== targetUrl) {
+      setBrowserHistory((prev) => [...prev.slice(-15), browserUrl]);
+    }
+    setBrowserUrl(targetUrl);
+    setBrowserTitle(targetUrl);
+    setBrowserTab('page');
+    setBrowserReloadSeed((s) => s + 1);
+    void loadBrowserExtract(targetUrl);
+  };
+
+  const triggerMediaDownload = async (mediaUrl: string, customFilename?: string) => {
+    const filename =
+      customFilename ||
+      mediaUrl.split('/').pop()?.split('?')[0]?.replace(/[^a-zA-Z0-9._-]/g, '_') ||
+      `chromatype-${Date.now()}.jpg`;
+    const proxyPath = `/api/proxy-media?url=${encodeURIComponent(mediaUrl)}&filename=${encodeURIComponent(filename)}`;
+    const absProxyUrl = `${window.location.origin}${proxyPath}`;
+
+    const mimeGuess = /\.(mp4|webm|mov)(\?|$)/i.test(filename)
+      ? 'video/mp4'
+      : /\.pdf(\?|$)/i.test(filename)
+        ? 'application/pdf'
+        : 'image/jpeg';
+
+    if (nativeBridge && typeof nativeBridge.downloadUrlToGallery === 'function') {
+      nativeBridge.downloadUrlToGallery(absProxyUrl, filename, mimeGuess);
+      setDownloadToast(
+        lang === 'bn' ? `গ্যালারিতে সেভ হচ্ছে: ${filename}` : `Saving to Gallery: ${filename}`,
+      );
+      setTimeout(() => setDownloadToast(null), 3200);
+      return;
+    }
+
+    const a = document.createElement('a');
+    a.href = proxyPath;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setDownloadToast(
+      lang === 'bn' ? `ডাউনলোড শুরু হয়েছে: ${filename}` : `Downloading: ${filename}`,
+    );
+    setTimeout(() => setDownloadToast(null), 3200);
+  };
+
+  useEffect(() => {
+    if (!browserUrl) return;
+    const onMessage = (event: MessageEvent) => {
+      const payload = event.data as { type?: string; url?: string } | null;
+      if (!payload || typeof payload !== 'object' || !payload.url) return;
+      if (payload.type === 'ct-browse-navigate') {
+        openUrlInApp(payload.url, true);
+      } else if (payload.type === 'ct-browse-download') {
+        void triggerMediaDownload(payload.url);
+      } else if (payload.type === 'ct-browse-open-external') {
+        if (isNative && typeof nativeBridge?.openInAppBrowser === 'function') {
+          nativeBridge.openInAppBrowser(payload.url);
+        } else {
+          const link = document.createElement('a');
+          link.href = payload.url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [browserUrl, isNative, nativeBridge]);
+
   const runSearch = async (searchText: string) => {
     const trimmed = searchText.trim();
     if (!trimmed || loading) return;
 
+    const directUrl = normalizeAsUrlIfDomain(trimmed);
+    if (directUrl) {
+      openUrlInApp(directUrl, false);
+      return;
+    }
+
+    setBrowserUrl(null);
     setLoading(true);
     setError(null);
 
     try {
       const res = await fetch('/api/google-search', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({ query: trimmed, language: lang }),
       });
 
-      const data = (await res.json()) as {
+      const rawText = await res.text();
+      const contentType = res.headers.get('content-type') || '';
+
+      if (!contentType.includes('application/json') || rawText.trimStart().startsWith('<')) {
+        throw new Error(
+          lang === 'bn'
+            ? 'সার্ভার এখনো আপডেট হয়নি। AI Studio-তে Publish/Update করে পেজ রিফ্রেশ দিন।'
+            : 'Search endpoint is not live yet. Publish to update and reload.',
+        );
+      }
+
+      const data = JSON.parse(rawText) as {
         summary?: string;
         results?: SearchResultItem[];
         error?: string;
@@ -94,18 +265,21 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
   const quickChips = lang === 'bn' ? QUICK_QUERIES_BN : QUICK_QUERIES_EN;
 
   return (
-    <div className={compact ? 'space-y-3' : 'mx-auto max-w-[920px] space-y-5'}>
+    <div className={compact ? 'space-y-2.5' : 'mx-auto max-w-[980px] space-y-4'}>
+      {/* Search or URL Bar */}
       <form
         onSubmit={handleSubmit}
         className="glass-card flex items-center gap-2 rounded-2xl p-1.5 sm:p-2"
       >
-        <div className="flex flex-1 items-center gap-2.5 px-2.5">
+        <div className="flex flex-1 items-center gap-2 px-2">
           <Search className="h-4 w-4 shrink-0 text-[#8B949E]" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={lang === 'bn' ? 'Google-এ খুঁজুন...' : 'Search Google...'}
+            placeholder={
+              lang === 'bn' ? 'সার্চ করুন বা ওয়েবসাইট লিংক লিখুন...' : 'Search or enter URL...'
+            }
             className="min-h-[38px] w-full bg-transparent text-sm text-white placeholder-[#6E7681] focus:outline-none"
           />
         </div>
@@ -118,84 +292,279 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
           {loading ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
-            <span>{lang === 'bn' ? 'খুঁজুন' : 'Search'}</span>
+            <span>{lang === 'bn' ? 'যান' : 'Go'}</span>
           )}
         </button>
       </form>
 
-      <div className="flex flex-wrap gap-1.5">
-        {quickChips.map((item) => (
-          <button
-            key={item}
-            type="button"
-            onClick={() => {
-              setQuery(item);
-              void runSearch(item);
-            }}
-            className="min-h-[34px] rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-xs text-[#C9D1D9] hover:border-white/25 hover:text-white transition-colors"
-          >
-            {item}
-          </button>
-        ))}
-      </div>
+      {/* Embedded In-App Browser View */}
+      {browserUrl ? (
+        <div className="glass-card overflow-hidden rounded-3xl flex flex-col">
+          {/* Browser Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-3 py-2.5">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (browserHistory.length > 0) {
+                    const prev = browserHistory[browserHistory.length - 1];
+                    setBrowserHistory((h) => h.slice(0, -1));
+                    openUrlInApp(prev, false);
+                  } else {
+                    setBrowserUrl(null);
+                  }
+                }}
+                aria-label="Back"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-white hover:border-white/25"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
 
-      {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-          {error}
-        </div>
-      )}
+              <button
+                type="button"
+                onClick={() => {
+                  setBrowserReloadSeed((s) => s + 1);
+                  void loadBrowserExtract(browserUrl);
+                }}
+                aria-label="Reload"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#C9D1D9] hover:text-white"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${extractLoading ? 'animate-spin' : ''}`} />
+              </button>
 
-      {summary && (
-        <div className="glass-card rounded-2xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#FF5733]">
-              {lang === 'bn' ? 'সার্চ সারাংশ' : 'Search Summary'}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopySummary}
-              className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-medium text-[#E6EDF3] hover:border-white/25"
-            >
-              {copiedSummary ? (
-                <Check className="h-3 w-3 text-emerald-400" />
-              ) : (
-                <Copy className="h-3 w-3" />
-              )}
-              <span>{copiedSummary ? (lang === 'bn' ? 'কপি' : 'Copied') : lang === 'bn' ? 'কপি' : 'Copy'}</span>
-            </button>
-          </div>
-          <p className="whitespace-pre-line text-xs sm:text-sm leading-relaxed text-[#E6EDF3]">
-            {summary}
-          </p>
-        </div>
-      )}
-
-      {results.length > 0 && (
-        <div className="grid grid-cols-1 gap-2.5">
-          {results.map((item) => (
-            <a
-              key={item.url}
-              href={item.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="glass-card group flex items-start justify-between gap-3 rounded-2xl p-3.5 transition-colors hover:border-white/25"
-            >
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-1.5 text-[11px] text-[#8B949E]">
-                  <Globe className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{item.domain || item.url}</span>
-                </div>
-                <div className="text-sm font-semibold text-white group-hover:text-[#FF5733] transition-colors line-clamp-2">
-                  {item.title}
-                </div>
-                {item.snippet && (
-                  <p className="text-xs text-[#9DA7B3] line-clamp-2">{item.snippet}</p>
-                )}
+              <div className="min-w-0 flex-1 truncate rounded-full border border-white/[0.07] bg-black/30 px-3 py-1 text-[11px] text-[#C9D1D9]">
+                {browserTitle || browserUrl}
               </div>
-              <ArrowUpRight className="h-4 w-4 shrink-0 text-[#8B949E] group-hover:text-white" />
-            </a>
-          ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="glass-pill flex items-center gap-0.5 rounded-full p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setBrowserTab('page')}
+                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-medium transition-colors ${
+                    browserTab === 'page' ? 'bg-white text-[#07090D]' : 'text-[#9DA7B3]'
+                  }`}
+                >
+                  {lang === 'bn' ? 'পেজ' : 'Page'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBrowserTab('media')}
+                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-medium transition-colors ${
+                    browserTab === 'media' ? 'bg-white text-[#07090D]' : 'text-[#9DA7B3]'
+                  }`}
+                >
+                  <span className="font-mono-tabular">
+                    {lang === 'bn'
+                      ? `ডাউনলোড (${extractedMedia.length})`
+                      : `Media (${extractedMedia.length})`}
+                  </span>
+                </button>
+              </div>
+
+              {isNative ? (
+                <button
+                  type="button"
+                  onClick={() => nativeBridge?.openInAppBrowser?.(browserUrl)}
+                  title={lang === 'bn' ? 'পূর্ণ ইন-অ্যাপ ব্রাউজার' : 'Full Native Browser'}
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-[#FF5733] px-2.5 text-[11px] font-semibold text-white"
+                >
+                  <Smartphone className="h-3 w-3" />
+                  <span className="hidden sm:inline">{lang === 'bn' ? 'নেটিভ' : 'Native'}</span>
+                </button>
+              ) : (
+                <a
+                  href={browserUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={lang === 'bn' ? 'মূল সাইটে খুলুন' : 'Open Full Site'}
+                  className="inline-flex h-8 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2.5 text-[11px] font-medium text-white hover:border-white/25"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span className="hidden sm:inline">{lang === 'bn' ? 'খুলুন' : 'Open'}</span>
+                </a>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBrowserUrl(null);
+                  setBrowserHistory([]);
+                }}
+                aria-label="Close browser"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#9DA7B3] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {downloadToast && (
+            <div className="border-b border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs text-emerald-200">
+              {downloadToast}
+            </div>
+          )}
+
+          {/* Browser Body */}
+          {browserTab === 'page' ? (
+            <div className="relative bg-[#05070A]">
+              <iframe
+                key={`${browserUrl}-${browserReloadSeed}`}
+                title={browserTitle || 'In-App Browser'}
+                sandbox="allow-scripts"
+                src={`/api/browse-frame?url=${encodeURIComponent(browserUrl)}`}
+                className={`w-full border-0 bg-white ${
+                  compact ? 'h-[260px]' : 'h-[62vh] min-h-[380px]'
+                }`}
+              />
+            </div>
+          ) : (
+            <div
+              className={`overflow-y-auto p-3 ${
+                compact ? 'max-h-[260px]' : 'max-h-[62vh] min-h-[320px]'
+              }`}
+            >
+              {extractLoading ? (
+                <div className="flex items-center justify-center py-12 text-xs text-[#8B949E] gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#FF5733]" />
+                  <span>{lang === 'bn' ? 'ফটো ও ভিডিও খোঁজা হচ্ছে...' : 'Scanning media...'}</span>
+                </div>
+              ) : extractedMedia.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[#8B949E] space-y-2">
+                  <p>
+                    {lang === 'bn'
+                      ? 'এই পেজে কোনো সরাসরি ফটো বা ভিডিও পাওয়া যায়নি।'
+                      : 'No downloadable images or videos found on this page.'}
+                  </p>
+                  {isNative && (
+                    <button
+                      type="button"
+                      onClick={() => nativeBridge?.openInAppBrowser?.(browserUrl)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#07090D]"
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'bn' ? 'নেটিভ ব্রাউজারে খুলুন' : 'Open Native In-App Browser'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                  {extractedMedia.map((item) => (
+                    <div
+                      key={item.url}
+                      className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0E14] flex flex-col"
+                    >
+                      <div className="relative h-28 bg-[#05070A] flex items-center justify-center overflow-hidden">
+                        {item.kind === 'image' ? (
+                          <img
+                            src={`/api/proxy-media?inline=1&url=${encodeURIComponent(item.url)}`}
+                            alt={item.label}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : item.kind === 'video' ? (
+                          <Film className="h-6 w-6 text-[#FF5733]" />
+                        ) : (
+                          <ImageIcon className="h-6 w-6 text-[#8B949E]" />
+                        )}
+                      </div>
+                      <div className="p-2 flex items-center justify-between gap-1.5">
+                        <span className="truncate text-[11px] text-[#E6EDF3]">{item.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => void triggerMediaDownload(item.url, item.filename)}
+                          aria-label={`Download ${item.filename}`}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#FF5733] text-white hover:bg-[#E84926]"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-1.5">
+            {quickChips.map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => {
+                  setQuery(item);
+                  void runSearch(item);
+                }}
+                className="min-h-[34px] rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-xs text-[#C9D1D9] hover:border-white/25 hover:text-white transition-colors"
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+
+          {error && (
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+              {error}
+            </div>
+          )}
+
+          {summary && (
+            <div className="glass-card rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#FF5733]">
+                  {lang === 'bn' ? 'সার্চ সারাংশ' : 'Search Summary'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopySummary}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-medium text-[#E6EDF3] hover:border-white/25"
+                >
+                  {copiedSummary ? (
+                    <Check className="h-3 w-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  <span>{copiedSummary ? (lang === 'bn' ? 'কপি' : 'Copied') : lang === 'bn' ? 'কপি' : 'Copy'}</span>
+                </button>
+              </div>
+              <p className="whitespace-pre-line text-xs sm:text-sm leading-relaxed text-[#E6EDF3]">
+                {summary}
+              </p>
+            </div>
+          )}
+
+          {results.length > 0 && (
+            <div className="grid grid-cols-1 gap-2.5">
+              {results.map((item) => (
+                <button
+                  key={item.url}
+                  type="button"
+                  onClick={() => openUrlInApp(item.url, false)}
+                  className="glass-card group flex w-full items-start justify-between gap-3 rounded-2xl p-3.5 text-left transition-colors hover:border-[#FF5733]/60"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 text-[11px] text-[#8B949E]">
+                      <Globe className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{item.domain || item.url}</span>
+                    </div>
+                    <div className="text-sm font-semibold text-white group-hover:text-[#FF5733] transition-colors line-clamp-2">
+                      {item.title}
+                    </div>
+                    {item.snippet && (
+                      <p className="text-xs text-[#9DA7B3] line-clamp-2">{item.snippet}</p>
+                    )}
+                  </div>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 text-[#8B949E] group-hover:text-[#FF5733]" />
+                </button>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

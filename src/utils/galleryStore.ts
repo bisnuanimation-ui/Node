@@ -16,6 +16,7 @@ export interface AndroidNativeBridgeApi {
   startFloatingService?: () => void;
   openMiniWindowNow?: () => void;
   stopFloatingService?: () => void;
+  openInAppBrowser?: (url: string) => void;
   saveBase64File?: (base64Data: string, filename: string, mimeType: string) => boolean;
   downloadUrlToGallery?: (fileUrl: string, filename: string, mimeType: string) => boolean;
 }

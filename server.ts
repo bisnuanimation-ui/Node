@@ -285,62 +285,543 @@ async function startServer() {
     }
 
     const ai = getGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        error:
-          'Google Search requires GEMINI_API_KEY or GOOGLE_SEARCH_API_KEY + GOOGLE_SEARCH_CX in Secrets.',
+    if (ai) {
+      try {
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Search the web for: "${query}". Provide a concise, helpful answer (${lang === 'bn' ? 'in clear Bengali' : 'in clear English'}) with key facts and creator takeaways.`,
+          config: {
+            tools: [{ googleSearch: {} }],
+          },
+        });
+
+        const chunks =
+          (
+            response.candidates?.[0]?.groundingMetadata?.groundingChunks as
+              | Array<{ web?: { uri?: string; title?: string } }>
+              | undefined
+          ) || [];
+
+        const seen = new Set<string>();
+        const results = chunks
+          .filter((c) => c.web?.uri)
+          .map((c) => {
+            const uri = c.web?.uri || '';
+            let domain = '';
+            try {
+              domain = new URL(uri).hostname.replace(/^www\./, '');
+            } catch {
+              domain = '';
+            }
+            return {
+              title: c.web?.title || domain || uri,
+              url: uri,
+              domain,
+              snippet: '',
+            };
+          })
+          .filter((item) => {
+            if (!item.url || seen.has(item.url)) return false;
+            seen.add(item.url);
+            return true;
+          })
+          .slice(0, 10);
+
+        res.json({
+          engine: 'google-grounding',
+          summary: (response.text || '').trim(),
+          results,
+        });
+        return;
+      } catch {
+        // Fall through to live public web search fallback (Google News RSS + Wikipedia)
+      }
+    }
+
+    try {
+      const decodeHtml = (str: string) =>
+        str
+          .replace(/<[^>]+>/g, '')
+          .replace(/&amp;/g, '&')
+          .replace(/&quot;/g, '"')
+          .replace(/&#x27;|&#39;/g, "'")
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&nbsp;/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+      const results: Array<{ title: string; url: string; domain: string; snippet: string }> = [];
+
+      try {
+        const ddgRes = await fetch('https://lite.duckduckgo.com/lite/', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+          },
+          body: new URLSearchParams({ q: query }).toString(),
+        });
+
+        if (ddgRes.ok) {
+          const ddgHtml = await ddgRes.text();
+          const linkRegex =
+            /<a[^>]+href=["']([^"']+)["'][^>]+class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>/gi;
+          const snippetRegex = /<td[^>]+class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/gi;
+
+          const links: Array<{ url: string; title: string }> = [];
+          let m: RegExpExecArray | null;
+          while ((m = linkRegex.exec(ddgHtml)) !== null && links.length < 12) {
+            let href = m[1].replace(/&amp;/g, '&').trim();
+            if (href.startsWith('//duckduckgo.com/l/?')) {
+              try {
+                const u = new URL(`https:${href}`);
+                const uddg = u.searchParams.get('uddg');
+                if (uddg) href = uddg;
+              } catch {
+                // ignore
+              }
+            }
+            if (!href.startsWith('http://') && !href.startsWith('https://')) continue;
+            if (href.includes('duckduckgo.com/y.js')) continue;
+            links.push({ url: href, title: decodeHtml(m[2]) });
+          }
+
+          const snippets: string[] = [];
+          let sm: RegExpExecArray | null;
+          while ((sm = snippetRegex.exec(ddgHtml)) !== null && snippets.length < 12) {
+            snippets.push(decodeHtml(sm[1]));
+          }
+
+          links.forEach((item, idx) => {
+            let domain = '';
+            try {
+              domain = new URL(item.url).hostname.replace(/^www\./, '');
+            } catch {
+              domain = '';
+            }
+            results.push({
+              title: item.title || domain || item.url,
+              url: item.url,
+              domain,
+              snippet: snippets[idx] || '',
+            });
+          });
+        }
+      } catch {
+        // Fallback to Wikipedia if DuckDuckGo fails
+      }
+
+      if (results.length === 0) {
+        const wikiRes = await fetch(
+          `https://${lang === 'bn' ? 'bn' : 'en'}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=6&format=json`,
+          { headers: { 'User-Agent': 'ChromaTypeStudio/1.0' } },
+        );
+        if (wikiRes.ok) {
+          const wikiJson = (await wikiRes.json()) as {
+            query?: { search?: Array<{ title?: string; snippet?: string }> };
+          };
+          const host = `${lang === 'bn' ? 'bn' : 'en'}.wikipedia.org`;
+          for (const item of wikiJson.query?.search || []) {
+            if (!item.title) continue;
+            results.push({
+              title: item.title,
+              url: `https://${host}/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
+              domain: host,
+              snippet: decodeHtml(item.snippet || ''),
+            });
+          }
+        }
+      }
+
+      res.json({
+        engine: 'web-search',
+        summary: '',
+        results,
       });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Search failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  function isSafePublicUrl(rawUrl: string): URL | null {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        !host ||
+        host === 'localhost' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host === '[::1]' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host.startsWith('127.') ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        host.startsWith('169.254.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^fc|^fd|^fe80/i.test(host)
+      ) {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function resolveUrlSafe(raw: string, base: string): string | null {
+    try {
+      const clean = raw.replace(/&amp;/g, '&').trim();
+      if (!clean || clean.startsWith('javascript:') || clean.startsWith('mailto:')) return null;
+      const abs = new URL(clean, base);
+      return abs.protocol === 'http:' || abs.protocol === 'https:' ? abs.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function guessMediaName(fileUrl: string, mimeType: string): string {
+    try {
+      const pathname = new URL(fileUrl).pathname;
+      const base = pathname.split('/').pop() || '';
+      const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (cleaned && cleaned.includes('.')) return cleaned.slice(0, 64);
+    } catch {
+      // ignore
+    }
+    const ext = mimeType.includes('png')
+      ? '.png'
+      : mimeType.includes('webp')
+        ? '.webp'
+        : mimeType.includes('gif')
+          ? '.gif'
+          : mimeType.includes('video/')
+            ? '.mp4'
+            : mimeType.includes('pdf')
+              ? '.pdf'
+              : '.jpg';
+    return `chromatype-web-${Date.now()}${ext}`;
+  }
+
+  app.get('/api/browse-extract', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const target = isSafePublicUrl(rawUrl);
+    if (!target) {
+      res.status(400).json({ error: 'Invalid or restricted URL.' });
       return;
     }
 
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Search the web for: "${query}". Provide a concise, helpful answer (${lang === 'bn' ? 'in clear Bengali' : 'in clear English'}) with key facts and creator takeaways.`,
-        config: {
-          tools: [{ googleSearch: {} }],
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 14000);
+      const upstream = await fetch(target.toString(), {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,image/*,video/*,*/*;q=0.8',
         },
       });
+      clearTimeout(timeout);
 
-      const chunks =
-        (
-          response.candidates?.[0]?.groundingMetadata?.groundingChunks as
-            | Array<{ web?: { uri?: string; title?: string } }>
-            | undefined
-        ) || [];
+      const finalUrl = upstream.url || target.toString();
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+
+      if (
+        contentType.startsWith('image/') ||
+        contentType.startsWith('video/') ||
+        contentType.includes('application/pdf')
+      ) {
+        const kind = contentType.startsWith('video/')
+          ? 'video'
+          : contentType.startsWith('image/')
+            ? 'image'
+            : 'file';
+        res.json({
+          finalUrl,
+          title: guessMediaName(finalUrl, contentType),
+          isDirectMedia: true,
+          media: [
+            {
+              url: finalUrl,
+              kind,
+              label: guessMediaName(finalUrl, contentType),
+              filename: guessMediaName(finalUrl, contentType),
+            },
+          ],
+        });
+        return;
+      }
+
+      if (!upstream.ok) {
+        res.status(upstream.status).json({
+          error: `Site returned HTTP ${upstream.status}.`,
+          finalUrl,
+          media: [],
+        });
+        return;
+      }
+
+      const html = (await upstream.text()).slice(0, 2_500_000);
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const title = (titleMatch?.[1] || new URL(finalUrl).hostname).replace(/\s+/g, ' ').trim();
 
       const seen = new Set<string>();
-      const results = chunks
-        .filter((c) => c.web?.uri)
-        .map((c) => {
-          const uri = c.web?.uri || '';
-          let domain = '';
-          try {
-            domain = new URL(uri).hostname.replace(/^www\./, '');
-          } catch {
-            domain = '';
-          }
-          return {
-            title: c.web?.title || domain || uri,
-            url: uri,
-            domain,
-            snippet: '',
-          };
-        })
-        .filter((item) => {
-          if (!item.url || seen.has(item.url)) return false;
-          seen.add(item.url);
-          return true;
-        })
-        .slice(0, 10);
+      const media: Array<{ url: string; kind: 'image' | 'video' | 'file'; label: string; filename: string }> = [];
+
+      const pushMedia = (rawSrc: string | undefined, kind: 'image' | 'video' | 'file', label?: string) => {
+        if (!rawSrc) return;
+        const abs = resolveUrlSafe(rawSrc, finalUrl);
+        if (!abs || seen.has(abs)) return;
+        if (/data:image\/svg|favicon\.ico|1x1\.|pixel\./i.test(abs)) return;
+        seen.add(abs);
+        const filename = guessMediaName(abs, kind === 'video' ? 'video/mp4' : 'image/jpeg');
+        media.push({
+          url: abs,
+          kind,
+          label: (label || filename).slice(0, 48),
+          filename,
+        });
+      };
+
+      const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
+      if (ogImg?.[1]) pushMedia(ogImg[1], 'image', 'Featured Image');
+
+      const ogVid = html.match(/<meta[^>]+property=["']og:video(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i);
+      if (ogVid?.[1]) pushMedia(ogVid[1], 'video', 'Featured Video');
+
+      const imgRegex = /<img\b[^>]*>/gi;
+      let imgTag: RegExpExecArray | null;
+      while ((imgTag = imgRegex.exec(html)) !== null && media.length < 48) {
+        const tag = imgTag[0];
+        const srcMatch =
+          tag.match(/\b(?:data-src|data-original|data-lazy-src|src)=["']([^"']+)["']/i);
+        const altMatch = tag.match(/\balt=["']([^"']*)["']/i);
+        if (srcMatch?.[1]) {
+          pushMedia(srcMatch[1], 'image', altMatch?.[1] || 'Image');
+        }
+      }
+
+      const videoRegex = /<(?:video|source)\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
+      let vidMatch: RegExpExecArray | null;
+      while ((vidMatch = videoRegex.exec(html)) !== null && media.length < 60) {
+        const u = vidMatch[1];
+        const isVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(u) || vidMatch[0].toLowerCase().includes('video');
+        pushMedia(u, isVideo ? 'video' : 'image', isVideo ? 'Video' : 'Media');
+      }
+
+      const fileLinkRegex = /<a\b[^>]*href=["']([^"']+\.(?:jpg|jpeg|png|webp|gif|mp4|webm|mov|pdf)(?:\?[^"']*)?)["'][^>]*>/gi;
+      let fileMatch: RegExpExecArray | null;
+      while ((fileMatch = fileLinkRegex.exec(html)) !== null && media.length < 70) {
+        const u = fileMatch[1];
+        const kind = /\.(mp4|webm|mov)/i.test(u)
+          ? 'video'
+          : /\.pdf/i.test(u)
+            ? 'file'
+            : 'image';
+        pushMedia(u, kind, guessMediaName(u, kind === 'video' ? 'video/mp4' : 'image/jpeg'));
+      }
 
       res.json({
-        engine: 'google-grounding',
-        summary: (response.text || '').trim(),
-        results,
+        finalUrl,
+        title,
+        isDirectMedia: false,
+        media,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google search failed.';
+      const msg = err instanceof Error ? err.message : 'Could not load webpage.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.get('/api/browse-frame', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const target = isSafePublicUrl(rawUrl);
+    if (!target) {
+      res.status(400).send('<html><body style="background:#07090D;color:#fff;font-family:sans-serif;padding:24px;">Invalid URL</body></html>');
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 14000);
+      const upstream = await fetch(target.toString(), {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9,bn;q=0.8',
+        },
+      });
+      clearTimeout(timeout);
+
+      const finalUrl = upstream.url || target.toString();
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+
+      if (!upstream.ok) {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.status(200).send(`<!doctype html><html><body style="margin:0;background:#07090D;color:#E2E8F0;font-family:system-ui,sans-serif;padding:28px;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:80vh;">
+          <div style="max-width:340px;background:#11151F;border:1px solid rgba(255,255,255,0.1);border-radius:20px;padding:20px;">
+            <h3 style="margin:0 0 8px;font-size:16px;color:#fff;">ওয়েবসাইট প্রিভিউ ব্লক করা (HTTP ${upstream.status})</h3>
+            <p style="margin:0 0 16px;font-size:12px;color:#94A3B8;line-height:1.5;">এই সাইটটি সার্ভার প্রক্সি থেকে সরাসরি খোলা যায়নি। অ্যাপের ভেতরে সরাসরি খুলতে নিচের বাটন ব্যবহার করুন।</p>
+            <button onclick="window.parent.postMessage({type:'ct-browse-open-external',url:'${finalUrl.replace(/'/g, "\\'")}'},'*')" style="background:#FF5733;color:#fff;border:0;border-radius:999px;padding:10px 18px;font-size:12px;font-weight:600;cursor:pointer;">সরাসরি খুলুন</button>
+          </div>
+        </body></html>`);
+        return;
+      }
+
+      if (contentType.startsWith('image/')) {
+        const proxied = `/api/proxy-media?inline=1&url=${encodeURIComponent(finalUrl)}`;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(`<!doctype html><html><body style="margin:0;background:#07090D;display:flex;align-items:center;justify-content:center;min-height:100vh;"><img src="${proxied}" style="max-width:100%;max-height:100vh;object-fit:contain;" /></body></html>`);
+        return;
+      }
+
+      if (contentType.startsWith('video/')) {
+        const proxied = `/api/proxy-media?inline=1&url=${encodeURIComponent(finalUrl)}`;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(`<!doctype html><html><body style="margin:0;background:#07090D;display:flex;align-items:center;justify-content:center;min-height:100vh;"><video src="${proxied}" controls playsinline style="max-width:100%;max-height:100vh;" /></body></html>`);
+        return;
+      }
+
+      let html = (await upstream.text()).slice(0, 2_500_000);
+      html = html
+        .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+        .replace(/<meta[^>]+http-equiv=["']?(?:Content-Security-Policy|X-Frame-Options)[^>]*>/gi, '')
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/<img\b/gi, '<img referrerpolicy="no-referrer"');
+
+      const visiblePlainText = html
+        .replace(/<style\b[\s\S]*?<\/style>/gi, '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const spaFallbackBanner =
+        visiblePlainText.length < 140
+          ? `<div style="background:#0B0E14;color:#E2E8F0;font-family:system-ui,sans-serif;padding:24px;text-align:center;min-height:70vh;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+              <div style="max-width:340px;background:#11151F;border:1px solid rgba(255,255,255,0.12);border-radius:18px;padding:18px;">
+                <h3 style="margin:0 0 8px;font-size:15px;color:#fff;">জাভাস্ক্রিপ্ট নির্ভর সাইট</h3>
+                <p style="margin:0 0 14px;font-size:12px;color:#94A3B8;line-height:1.5;">এই পেজটির কনটেন্ট দেখাতে সম্পূর্ণ ব্রাউজার প্রয়োজন। সরাসরি সাইটটি খুলতে নিচের বাটনে চাপুন।</p>
+                <button onclick="window.parent.postMessage({type:'ct-browse-open-external',url:'${finalUrl.replace(/'/g, "\\'")}'},'*')" style="background:#FF5733;color:#fff;border:0;border-radius:999px;padding:9px 18px;font-size:12px;font-weight:600;cursor:pointer;">সরাসরি খুলুন</button>
+              </div>
+            </div>`
+          : '';
+
+      const bridgeScript = `
+<base href="${finalUrl.replace(/"/g, '&quot;')}" />
+<style>
+  html, body { max-width: 100%; overflow-x: hidden; }
+  img { cursor: pointer; max-width: 100%; height: auto; }
+</style>
+<script>
+(function(){
+  document.addEventListener('click', function(e) {
+    var img = e.target && e.target.closest ? e.target.closest('img') : null;
+    var anchor = e.target && e.target.closest ? e.target.closest('a') : null;
+    if (anchor && anchor.href) {
+      e.preventDefault();
+      var href = anchor.href;
+      if (/\\.(jpg|jpeg|png|webp|gif|mp4|webm|mov|pdf)(\\?|$)/i.test(href) || anchor.hasAttribute('download')) {
+        window.parent.postMessage({ type: 'ct-browse-download', url: href }, '*');
+      } else {
+        window.parent.postMessage({ type: 'ct-browse-navigate', url: href }, '*');
+      }
+      return;
+    }
+    if (img && img.src) {
+      e.preventDefault();
+      window.parent.postMessage({ type: 'ct-browse-download', url: img.currentSrc || img.src }, '*');
+    }
+  }, true);
+})();
+</script>`;
+
+      if (/<head[^>]*>/i.test(html)) {
+        html = html.replace(/<head[^>]*>/i, (m) => `${m}\n${bridgeScript}`);
+      } else {
+        html = `${bridgeScript}\n${html}`;
+      }
+
+      if (spaFallbackBanner) {
+        if (/<body[^>]*>/i.test(html)) {
+          html = html.replace(/<body[^>]*>/i, (m) => `${m}\n${spaFallbackBanner}`);
+        } else {
+          html = `${spaFallbackBanner}\n${html}`;
+        }
+      }
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(html);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to open page';
+      res.status(200).send(`<!doctype html><html><body style="background:#07090D;color:#CBD5E1;font-family:system-ui,sans-serif;padding:24px;text-align:center;"><h3>পেজ লোড হয়নি</h3><p style="font-size:13px;opacity:0.8;">${msg.replace(/</g, '&lt;')}</p></body></html>`);
+    }
+  });
+
+  app.get('/api/proxy-media', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const inline = req.query.inline === '1';
+    const target = isSafePublicUrl(rawUrl);
+    if (!target) {
+      res.status(400).json({ error: 'Invalid media URL.' });
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 25000);
+      const upstream = await fetch(target.toString(), {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
+          Referer: `${target.protocol}//${target.hostname}/`,
+        },
+      });
+      clearTimeout(timeout);
+
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: 'Media download failed.' });
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const rawName =
+        typeof req.query.filename === 'string' && req.query.filename.trim()
+          ? req.query.filename.trim()
+          : guessMediaName(upstream.url || target.toString(), contentType);
+      const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+      const arrBuf = await upstream.arrayBuffer();
+      if (arrBuf.byteLength > 40 * 1024 * 1024) {
+        res.status(413).json({ error: 'File too large (max 40MB).' });
+        return;
+      }
+      const buf = Buffer.from(arrBuf);
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader(
+        'Content-Disposition',
+        inline
+          ? `inline; filename="${safeName}"`
+          : `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+      );
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.send(buf);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Media proxy failed.';
       res.status(502).json({ error: msg });
     }
   });
@@ -710,6 +1191,10 @@ Requirements for fixedHtml, fixedCss, fixedJs:
       }
     },
   );
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     process.env.DISABLE_HMR = process.env.DISABLE_HMR || 'true';
