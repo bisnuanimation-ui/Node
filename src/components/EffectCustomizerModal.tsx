@@ -4,11 +4,8 @@ import {
   Download,
   Film,
   ImagePlus,
-  Layers,
   RotateCcw,
   Share2,
-  Sparkles,
-  Type,
   Volume2,
   X,
 } from 'lucide-react';
@@ -46,6 +43,7 @@ import {
 interface EffectCustomizerModalProps {
   lang: StudioLang;
   effect: AdminMotionTemplateRecord | null;
+  compact?: boolean;
   onClose: () => void;
   onSaveExportedRecord: (record: SavedExportRecord) => Promise<void>;
   onEditCodeInAdmin?: (effect: AdminMotionTemplateRecord) => void;
@@ -56,6 +54,7 @@ const TEXT_SWATCH_COLORS = ['#FFE600', '#FFFFFF', '#FF5733', '#00E5FF', '#FF3B8B
 export function EffectCustomizerModal({
   lang,
   effect,
+  compact = false,
   onClose,
   onSaveExportedRecord,
   onEditCodeInAdmin,
@@ -139,7 +138,7 @@ export function EffectCustomizerModal({
       slotMediaUrls,
       fontFamily: activeFont.family,
       textColor,
-      fontSize: Math.max(24, Math.round(fontSize * 0.65)),
+      fontSize: Math.max(22, Math.round(fontSize * (compact ? 0.52 : 0.65))),
       photoUrl: null,
       motionModel,
       speedMultiplier,
@@ -154,6 +153,7 @@ export function EffectCustomizerModal({
     fontSize,
     motionModel,
     speedMultiplier,
+    compact,
   ]);
 
   if (!effect) return null;
@@ -171,6 +171,19 @@ export function EffectCustomizerModal({
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const triggerDownloadWithFeedback = async (blob: Blob, filename: string) => {
+    const ok = await downloadVideoSafely(blob, filename);
+    setSaveFeedback(
+      ok
+        ? lang === 'bn'
+          ? 'গ্যালারিতে সেভ হয়েছে!'
+          : 'Saved to Gallery!'
+        : lang === 'bn'
+          ? 'ডাউনলোড শুরু হয়েছে'
+          : 'Download started',
+    );
   };
 
   const handleRenderVideo = async () => {
@@ -232,14 +245,9 @@ export function EffectCustomizerModal({
       setRenderResult(result);
 
       try {
-        await downloadVideoSafely(result.blob, result.filename);
-        setSaveFeedback(
-          lang === 'bn'
-            ? `সম্পন্ন (${(result.renderMs / 1000).toFixed(1)}s) — ভিডিও সরাসরি ডাউনলোড হচ্ছে!`
-            : `Done (${(result.renderMs / 1000).toFixed(1)}s) — Downloading directly!`,
-        );
+        await triggerDownloadWithFeedback(result.blob, result.filename);
       } catch {
-        // Fallback manual download button remains visible
+        // Manual download button remains available
       }
 
       const cleanTitle =
@@ -264,7 +272,7 @@ export function EffectCustomizerModal({
 
       await onSaveExportedRecord(record);
     } catch (err) {
-      setRenderError(err instanceof Error ? err.message : 'Failed to render effect video.');
+      setRenderError(err instanceof Error ? err.message : 'Failed to render video.');
     } finally {
       setIsRendering(false);
     }
@@ -278,17 +286,9 @@ export function EffectCustomizerModal({
       effect.title,
     );
     if (status === 'shared') {
-      setSaveFeedback(
-        lang === 'bn'
-          ? 'CapCut / InShot / VN শেয়ার মেনুতে পাঠানো হয়েছে!'
-          : 'Sent to CapCut / InShot / VN share sheet!',
-      );
+      setSaveFeedback(lang === 'bn' ? 'এডিটরে পাঠানো হয়েছে!' : 'Sent to editor!');
     } else if (status === 'unsupported') {
-      setSaveFeedback(
-        lang === 'bn'
-          ? 'সরাসরি ডাউনলোড বাটনে ট্যাপ করে সেভ করুন এবং যেকোনো ভিডিও এডিটরে ইমপোর্ট করুন।'
-          : 'Tap Download and import into your video editing app.',
-      );
+      await triggerDownloadWithFeedback(renderResult.blob, renderResult.filename);
     }
   };
 
@@ -302,38 +302,49 @@ export function EffectCustomizerModal({
       role="dialog"
       aria-modal="true"
       aria-label={effect.title}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4 backdrop-blur-sm"
+      className={
+        compact
+          ? 'fixed inset-0 z-50 flex flex-col bg-[#07090D]'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4 backdrop-blur-md'
+      }
     >
-      <div className="flex max-h-[94vh] w-full max-w-[1180px] flex-col overflow-hidden rounded-2xl border border-[#28303D] bg-[#0D1015] shadow-2xl">
-        {/* Clean Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-[#21262D] bg-[#141820] px-4 py-3 sm:px-6">
-          <div className="min-w-0">
-            <h2 className="truncate font-display text-base sm:text-lg font-bold text-white">
-              {effect.title}
-            </h2>
-            <p className="text-xs text-[#8B949E]">
-              {lang === 'bn'
-                ? 'টেক্সট, আধুনিক ব্যাকগ্রাউন্ড মডেল ও ফন্ট ঠিক করে দ্রুত ভিডিও তৈরি করুন'
-                : 'Customize text, iconic background models, and font, then export'}
-            </p>
-          </div>
+      <div
+        className={
+          compact
+            ? 'flex h-full w-full flex-col overflow-hidden bg-[#07090D]'
+            : 'glass-card flex max-h-[94vh] w-full max-w-[1100px] flex-col overflow-hidden rounded-3xl shadow-2xl'
+        }
+      >
+        {/* Clean Minimal Header */}
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-2.5 sm:px-5 sm:py-3">
+          <h2 className="truncate font-display text-sm sm:text-base font-bold text-white">
+            {effect.title}
+          </h2>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setReplaySeed((s) => s + 1)}
+              aria-label="Replay"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#C9D1D9] hover:text-white"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
             {onEditCodeInAdmin && (
               <button
                 type="button"
                 onClick={() => onEditCodeInAdmin(effect)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#28303D] bg-[#0D1015] px-3 py-1.5 text-xs font-medium text-[#E6EDF3] hover:border-[#FF5733]"
+                aria-label="Code"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#FF5733]"
               >
-                <Code2 className="h-3.5 w-3.5 text-[#FF5733]" />
-                <span className="hidden sm:inline">{lang === 'bn' ? 'কোড' : 'Code'}</span>
+                <Code2 className="h-3.5 w-3.5" />
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close customizer"
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#28303D] bg-[#0D1015] text-[#C9D1D9] hover:text-white"
+              aria-label="Close"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#C9D1D9] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -341,27 +352,18 @@ export function EffectCustomizerModal({
         </div>
 
         {/* Body */}
-        <div className="grid flex-1 grid-cols-1 lg:grid-cols-12 gap-5 overflow-y-auto p-4 sm:p-6">
-          {/* Left: Live Stage */}
-          <div className="lg:col-span-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#8B949E]">
-                {lang === 'bn' ? 'লাইভ প্রিভিউ' : 'Live Preview'}
-              </span>
-
-              <button
-                type="button"
-                onClick={() => setReplaySeed((s) => s + 1)}
-                className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[#28303D] bg-[#141820] px-2.5 py-1 text-[11px] font-medium text-white hover:border-[#FF5733]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>{lang === 'bn' ? 'রিপ্লে' : 'Replay'}</span>
-              </button>
-            </div>
-
-            <div className="flex items-center justify-center rounded-xl border border-[#242B36] bg-[#080A0E] p-3">
+        <div
+          className={
+            compact
+              ? 'flex-1 overflow-y-auto p-3 space-y-3'
+              : 'grid flex-1 grid-cols-1 lg:grid-cols-12 gap-4 overflow-y-auto p-3.5 sm:p-5'
+          }
+        >
+          {/* Preview Stage */}
+          <div className={compact ? '' : 'lg:col-span-5'}>
+            <div className="flex items-center justify-center rounded-2xl border border-white/[0.08] bg-[#05070A] p-2.5">
               <div
-                className={`relative overflow-hidden rounded-lg border border-[#30363D] ${
+                className={`relative overflow-hidden rounded-xl border border-white/10 ${
                   activeBgModel.isAlpha ? 'alpha-checkerboard' : ''
                 }`}
                 style={{
@@ -372,14 +374,19 @@ export function EffectCustomizerModal({
                       : aspectRatio === '16:9'
                         ? '16 / 9'
                         : '1 / 1',
-                  height: aspectRatio === '16:9' ? 'auto' : '420px',
+                  height:
+                    aspectRatio === '16:9'
+                      ? 'auto'
+                      : compact
+                        ? '195px'
+                        : 'clamp(230px, 40vh, 380px)',
                   width: aspectRatio === '16:9' ? '100%' : 'auto',
                   maxWidth: '100%',
                 }}
               >
                 <iframe
                   key={`${effect.id}-${replaySeed}`}
-                  title="Customized HTML Effect Live Preview"
+                  title="Effect Live Preview"
                   sandbox="allow-scripts"
                   srcDoc={srcDoc}
                   className="h-full w-full border-0 bg-transparent"
@@ -388,18 +395,10 @@ export function EffectCustomizerModal({
             </div>
           </div>
 
-          {/* Right: Clean 4-Step Controls */}
-          <div className="lg:col-span-7 space-y-5">
-            {/* 1. Text Customization */}
-            <div className="rounded-xl border border-[#21262D] bg-[#141820] p-4 space-y-3">
-              <label
-                htmlFor="fx-custom-text-input"
-                className="flex items-center gap-2 text-xs font-semibold text-white"
-              >
-                <Type className="h-4 w-4 text-[#FF5733]" />
-                <span>{lang === 'bn' ? '১. টেক্সট লিখুন' : '1. Edit Text'}</span>
-              </label>
-
+          {/* Compact Controls */}
+          <div className={compact ? 'space-y-3' : 'lg:col-span-7 space-y-3.5'}>
+            {/* Text Input Section */}
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3 space-y-2.5">
               <textarea
                 id="fx-custom-text-input"
                 rows={2}
@@ -414,13 +413,13 @@ export function EffectCustomizerModal({
                 }}
                 placeholder={
                   editableSlots[0]?.defaultText ||
-                  (lang === 'bn' ? 'আপনার টেক্সট লিখুন...' : 'Type your text...')
+                  (lang === 'bn' ? 'টেক্সট লিখুন...' : 'Type text...')
                 }
-                className="w-full resize-none rounded-lg border border-[#28303D] bg-[#0D1015] p-3 text-sm text-white placeholder-[#6E7681] focus:border-[#FF5733] focus:outline-none"
+                className="w-full resize-none rounded-xl border border-white/10 bg-[#05070A]/80 p-2.5 text-sm text-white placeholder-[#6E7681] focus:border-[#FF5733] focus:outline-none"
               />
 
               {editableSlots.slice(1).length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[200px] overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[140px] overflow-y-auto pr-1">
                   {editableSlots.slice(1).map((slot, idx) => (
                     <input
                       key={slot.slotId}
@@ -434,39 +433,39 @@ export function EffectCustomizerModal({
                       }
                       placeholder={
                         lang === 'bn'
-                          ? `সেকশন ${idx + 2}: ${slot.defaultText}`
+                          ? `লাইন ${idx + 2}: ${slot.defaultText}`
                           : `${slot.label}: ${slot.defaultText}`
                       }
-                      className="w-full rounded-lg border border-[#28303D] bg-[#0D1015] px-3 py-2 text-xs text-white placeholder-[#6E7681] focus:border-[#FF5733] focus:outline-none"
+                      className="min-h-[38px] w-full rounded-xl border border-white/10 bg-[#05070A]/80 px-3 text-xs text-white placeholder-[#6E7681] focus:border-[#FF5733] focus:outline-none"
                     />
                   ))}
                 </div>
               )}
 
               {editableMediaSlots.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <div className="grid grid-cols-2 gap-2">
                   {editableMediaSlots.map((media, idx) => {
                     const uploadedSrc = slotMediaUrls[media.slotId];
                     return (
                       <div
                         key={media.slotId}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[#28303D] bg-[#0D1015] p-2"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#05070A]/80 p-2"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           {uploadedSrc ? (
                             <img
                               src={uploadedSrc}
                               alt={media.label}
-                              className="h-9 w-9 shrink-0 rounded object-cover"
+                              className="h-7 w-7 shrink-0 rounded-lg object-cover"
                             />
                           ) : (
                             <ImagePlus className="h-4 w-4 shrink-0 text-[#8B949E]" />
                           )}
-                          <span className="truncate text-xs text-[#E6EDF3]">
-                            {lang === 'bn' ? `টেমপ্লেট মেটেরিয়াল ${idx + 1}` : media.label}
+                          <span className="truncate text-[11px] text-[#E6EDF3]">
+                            {lang === 'bn' ? `ছবি ${idx + 1}` : media.label}
                           </span>
                         </div>
-                        <label className="cursor-pointer rounded-md bg-[#252C38] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#313A4A]">
+                        <label className="cursor-pointer rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-white/20">
                           <input
                             type="file"
                             accept="image/*"
@@ -482,30 +481,9 @@ export function EffectCustomizerModal({
               )}
             </div>
 
-            {/* 2. Modern Background Studio (Iconic Models + Full All-Color Spectrum) */}
-            <div className="rounded-xl border border-[#21262D] bg-[#141820] p-4 space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                  <Layers className="h-4 w-4 text-[#FF5733]" />
-                  <span>
-                    {lang === 'bn'
-                      ? '২. আধুনিক ব্যাকগ্রাউন্ড মডেল ও সব কালার'
-                      : '2. Iconic Background Models & All Colors'}
-                  </span>
-                </div>
-                <span className="font-mono-tabular text-[11px] text-[#8B949E]">
-                  {activeBgModel.isAlpha
-                    ? 'Alpha'
-                    : backgroundModel === 'solid-color'
-                      ? customBgColor.toUpperCase()
-                      : lang === 'bn'
-                        ? activeBgModel.nameBn
-                        : activeBgModel.nameEn}
-                </span>
-              </div>
-
-              {/* Iconic Models Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {/* Compact Background Models + Swatches (Zero noisy direction copy) */}
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3 space-y-2.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {ICONIC_BACKGROUND_MODELS.map((model) => {
                   const selected = backgroundModel === model.id;
                   return (
@@ -513,24 +491,19 @@ export function EffectCustomizerModal({
                       key={model.id}
                       type="button"
                       onClick={() => setBackgroundModel(model.id)}
-                      className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
+                      className={`overflow-hidden rounded-xl border text-left transition-all ${
                         selected
                           ? 'border-[#FF5733] ring-1 ring-[#FF5733]'
-                          : 'border-[#28303D] bg-[#0D1015] hover:border-[#3A4556]'
+                          : 'border-white/[0.08] hover:border-white/25'
                       }`}
                     >
                       <div
-                        className={`h-10 w-full border-b border-[#21262D] ${
-                          model.isAlpha ? 'alpha-checkerboard' : ''
-                        }`}
+                        className={`h-6 w-full ${model.isAlpha ? 'alpha-checkerboard' : ''}`}
                         style={model.getPreviewStyle(customBgColor)}
                       />
-                      <div className="flex items-center justify-between gap-1 bg-[#0D1015] px-2.5 py-1.5">
-                        <span className="truncate text-[11px] font-semibold text-white">
+                      <div className="bg-[#080B10] px-1.5 py-1 text-center">
+                        <span className="block truncate text-[10px] font-medium text-white">
                           {lang === 'bn' ? model.nameBn : model.nameEn}
-                        </span>
-                        <span className="font-mono-tabular text-[9px] text-[#8B949E]">
-                          {model.badge}
                         </span>
                       </div>
                     </button>
@@ -538,68 +511,48 @@ export function EffectCustomizerModal({
                 })}
               </div>
 
-              {/* Full Color Swatches + Rainbow Spectrum Picker */}
-              <div className="rounded-lg border border-[#242B36] bg-[#0D1015] p-3 space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-[#9DA7B3]">
-                  <span>
-                    {lang === 'bn'
-                      ? 'সব কালার (রিমুভ করার জন্য গ্রিন/ব্লু বা যেকোনো ব্যাকগ্রাউন্ড কালার):'
-                      : 'All Colors (Green/Blue Chroma or any solid background color):'}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {ALL_BACKGROUND_SWATCHES.map((sw) => {
-                    const isActiveSwatch =
-                      backgroundModel === 'solid-color' &&
-                      customBgColor.toUpperCase() === sw.hex;
-                    return (
-                      <button
-                        key={sw.hex}
-                        type="button"
-                        title={lang === 'bn' ? sw.labelBn : sw.labelEn}
-                        onClick={() => {
-                          setCustomBgColor(sw.hex);
-                          setBackgroundModel('solid-color');
-                        }}
-                        className={`h-7 w-7 rounded-md border transition-transform ${
-                          isActiveSwatch
-                            ? 'scale-110 border-white ring-2 ring-[#FF5733]'
-                            : 'border-[#364152] hover:scale-105'
-                        }`}
-                        style={{ backgroundColor: sw.hex }}
-                      />
-                    );
-                  })}
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#364152] bg-[#141820] px-2 py-1 text-[11px] text-white hover:border-[#FF5733]">
-                    <input
-                      type="color"
-                      value={customBgColor}
-                      onChange={(e) => {
-                        setCustomBgColor(e.target.value);
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {ALL_BACKGROUND_SWATCHES.map((sw) => {
+                  const isActiveSwatch =
+                    backgroundModel === 'solid-color' &&
+                    customBgColor.toUpperCase() === sw.hex;
+                  return (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      title={lang === 'bn' ? sw.labelBn : sw.labelEn}
+                      onClick={() => {
+                        setCustomBgColor(sw.hex);
                         setBackgroundModel('solid-color');
                       }}
-                      aria-label="Pick any color"
-                      className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                      className={`h-6 w-6 rounded-full border transition-transform ${
+                        isActiveSwatch
+                          ? 'scale-110 border-white ring-2 ring-[#FF5733]'
+                          : 'border-white/20 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: sw.hex }}
                     />
-                    <span>{lang === 'bn' ? 'সব রঙ' : 'Spectrum'}</span>
-                  </label>
-                </div>
+                  );
+                })}
+                <label className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-white/[0.04] px-2 text-[10px] text-white hover:border-[#FF5733]">
+                  <input
+                    type="color"
+                    value={customBgColor}
+                    onChange={(e) => {
+                      setCustomBgColor(e.target.value);
+                      setBackgroundModel('solid-color');
+                    }}
+                    aria-label="Pick color"
+                    className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                  <span>{lang === 'bn' ? 'রঙ' : 'Color'}</span>
+                </label>
               </div>
             </div>
 
-            {/* 3. Animation Model, Font & Text Style */}
-            <div className="rounded-xl border border-[#21262D] bg-[#141820] p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                  <Sparkles className="h-4 w-4 text-[#FF5733]" />
-                  <span>{lang === 'bn' ? '৩. টেক্সট স্টাইল ও মোশন' : '3. Text Style & Motion'}</span>
-                </div>
-                <span className="font-mono-tabular text-xs text-[#8B949E]">
-                  {speedMultiplier.toFixed(1)}x
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {/* Motion, Font & Text Color */}
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3 space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 <select
                   value={motionModel}
                   onChange={(e) => {
@@ -607,10 +560,10 @@ export function EffectCustomizerModal({
                     setReplaySeed((s) => s + 1);
                   }}
                   aria-label="Motion template"
-                  className="w-full rounded-lg border border-[#28303D] bg-[#0D1015] px-3 py-2 text-xs text-white"
+                  className="min-h-[38px] w-full rounded-xl border border-white/10 bg-[#080B10] px-2.5 text-xs text-white"
                 >
                   <option value="original">
-                    {lang === 'bn' ? 'অরিজিনাল HTML মোশন' : 'Original HTML Motion'}
+                    {lang === 'bn' ? 'অরিজিনাল মোশন' : 'Original Motion'}
                   </option>
                   {ANIMATION_TEMPLATES.map((tpl) => (
                     <option key={tpl.id} value={tpl.id}>
@@ -626,7 +579,7 @@ export function EffectCustomizerModal({
                     setReplaySeed((s) => s + 1);
                   }}
                   aria-label="Font family"
-                  className="w-full rounded-lg border border-[#28303D] bg-[#0D1015] px-3 py-2 text-xs text-white"
+                  className="min-h-[38px] w-full rounded-xl border border-white/10 bg-[#080B10] px-2.5 text-xs text-white"
                 >
                   {FONT_OPTIONS.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -636,7 +589,7 @@ export function EffectCustomizerModal({
                 </select>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   {TEXT_SWATCH_COLORS.map((c) => (
                     <button
@@ -644,10 +597,10 @@ export function EffectCustomizerModal({
                       type="button"
                       onClick={() => setTextColor(c)}
                       aria-label={`Text color ${c}`}
-                      className={`h-7 w-7 rounded-md border ${
+                      className={`h-6 w-6 rounded-full border ${
                         textColor.toUpperCase() === c
                           ? 'border-white ring-2 ring-[#FF5733]'
-                          : 'border-[#30363D]'
+                          : 'border-white/20'
                       }`}
                       style={{ backgroundColor: c }}
                     />
@@ -657,14 +610,11 @@ export function EffectCustomizerModal({
                     value={textColor}
                     onChange={(e) => setTextColor(e.target.value)}
                     aria-label="Custom text color"
-                    className="h-7 w-8 cursor-pointer rounded border border-[#30363D] bg-transparent"
+                    className="h-6 w-6 cursor-pointer rounded-full border border-white/20 bg-transparent"
                   />
                 </div>
 
-                <div className="flex items-center gap-2 min-w-[160px]">
-                  <span className="text-xs text-[#8B949E]">
-                    {lang === 'bn' ? 'সাইজ:' : 'Size:'}
-                  </span>
+                <div className="flex items-center gap-2 min-w-[130px] flex-1 max-w-[180px]">
                   <input
                     type="range"
                     min={36}
@@ -672,65 +622,64 @@ export function EffectCustomizerModal({
                     step={2}
                     value={fontSize}
                     onChange={(e) => setFontSize(Number(e.target.value))}
-                    className="flex-1 accent-[#FF5733]"
+                    className="studio-slider flex-1"
                   />
-                  <span className="font-mono-tabular text-xs text-white w-10 text-right">
+                  <span className="font-mono-tabular text-[11px] text-[#9DA7B3] w-9 text-right">
                     {fontSize}px
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* 4. Render & Direct Connect */}
-            <div className="rounded-xl border border-[#21262D] bg-[#141820] p-4 space-y-3">
-              <div className="grid grid-cols-3 gap-2.5">
+            {/* Export Row + Compact Pill Action */}
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3 space-y-2.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 <select
                   value={aspectRatio}
                   onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
                   aria-label="Aspect Ratio"
-                  className="rounded-lg border border-[#28303D] bg-[#0D1015] px-2.5 py-2 text-xs text-white"
+                  className="min-h-[36px] rounded-xl border border-white/10 bg-[#080B10] px-2 text-[11px] text-white"
                 >
                   <option value="9:16">9:16</option>
                   <option value="1:1">1:1</option>
                   <option value="16:9">16:9</option>
                 </select>
 
-                <div className="flex gap-1">
-                  <select
-                    value={durationSec}
-                    onChange={(e) => setDurationSec(Number(e.target.value))}
-                    aria-label="Duration"
-                    className="w-1/2 rounded-lg border border-[#28303D] bg-[#0D1015] px-2 py-2 text-xs text-white"
-                  >
-                    <option value={2}>2s</option>
-                    <option value={3}>3s</option>
-                    <option value={4}>4s</option>
-                    <option value={5}>5s</option>
-                  </select>
-                  <select
-                    value={exportQuality}
-                    onChange={(e) => setExportQuality(e.target.value as ExportQuality)}
-                    aria-label="Quality"
-                    className="w-1/2 rounded-lg border border-[#28303D] bg-[#0D1015] px-2 py-2 text-xs text-white"
-                  >
-                    <option value="480p">480p</option>
-                    <option value="720p">720p</option>
-                    <option value="1080p">1080p</option>
-                  </select>
-                </div>
+                <select
+                  value={durationSec}
+                  onChange={(e) => setDurationSec(Number(e.target.value))}
+                  aria-label="Duration"
+                  className="min-h-[36px] rounded-xl border border-white/10 bg-[#080B10] px-2 text-[11px] text-white"
+                >
+                  <option value={2}>2s</option>
+                  <option value={3}>3s</option>
+                  <option value={4}>4s</option>
+                  <option value={5}>5s</option>
+                </select>
 
-                <div className="flex items-center gap-1 rounded-lg border border-[#28303D] bg-[#0D1015] px-2">
-                  <Volume2 className="h-3.5 w-3.5 text-[#8B949E] shrink-0" />
+                <select
+                  value={exportQuality}
+                  onChange={(e) => setExportQuality(e.target.value as ExportQuality)}
+                  aria-label="Quality"
+                  className="min-h-[36px] rounded-xl border border-white/10 bg-[#080B10] px-2 text-[11px] text-white"
+                >
+                  <option value="480p">480p</option>
+                  <option value="720p">720p</option>
+                  <option value="1080p">1080p</option>
+                </select>
+
+                <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#080B10] px-1.5">
+                  <Volume2 className="h-3 w-3 text-[#8B949E] shrink-0" />
                   <select
                     value={audioPresetId}
                     onChange={(e) =>
                       setAudioPresetId(e.target.value as Exclude<AudioPresetId, 'custom'>)
                     }
                     aria-label="Audio preset"
-                    className="w-full bg-transparent py-2 text-xs text-white focus:outline-none"
+                    className="w-full bg-transparent py-1.5 text-[11px] text-white focus:outline-none"
                   >
                     {AUDIO_PRESETS.map((a) => (
-                      <option key={a.id} value={a.id} className="bg-[#0D1015]">
+                      <option key={a.id} value={a.id} className="bg-[#080B10]">
                         {lang === 'bn' ? a.nameBn : a.nameEn}
                       </option>
                     ))}
@@ -742,17 +691,17 @@ export function EffectCustomizerModal({
                 type="button"
                 disabled={isRendering}
                 onClick={handleRenderVideo}
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#FF5733] px-5 py-3 text-sm font-semibold text-white hover:bg-[#E84926] active:scale-[0.99] disabled:opacity-60"
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[#FF5733] px-5 text-xs sm:text-sm font-semibold text-white hover:bg-[#E84926] active:scale-[0.99] disabled:opacity-60"
               >
                 {isRendering ? (
                   <>
-                    <Film className="h-4 w-4 animate-pulse" />
-                    <span>
+                    <Film className="h-4 w-4 animate-spin" />
+                    <span className="font-mono-tabular">
                       {progress?.phase === 'encoding'
                         ? lang === 'bn'
-                          ? 'ডাউনলোড প্রস্তুত হচ্ছে...'
-                          : 'Preparing download...'
-                        : `${lang === 'bn' ? 'রেন্ডার হচ্ছে' : 'Rendering'} ${pct}%`}
+                          ? 'প্রস্তুত হচ্ছে...'
+                          : 'Encoding...'
+                        : `${pct}%`}
                     </span>
                   </>
                 ) : (
@@ -761,18 +710,18 @@ export function EffectCustomizerModal({
                     <span>
                       {backgroundModel === 'alpha'
                         ? lang === 'bn'
-                          ? `ব্যাকগ্রাউন্ড ছাড়া ডাউনলোড (${exportQuality})`
-                          : `Download Transparent (${exportQuality})`
+                          ? `ডাউনলোড (${exportQuality})`
+                          : `Download (${exportQuality})`
                         : lang === 'bn'
-                          ? `ভিডিও ডাউনলোড (.MP4 · ${exportQuality})`
-                          : `Download Video (.MP4 · ${exportQuality})`}
+                          ? `ডাউনলোড .MP4 · ${exportQuality}`
+                          : `Download .MP4 · ${exportQuality}`}
                     </span>
                   </>
                 )}
               </button>
 
               {isRendering && (
-                <div className="h-2 w-full overflow-hidden rounded-full bg-[#0D1015]">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                   <div
                     className="h-full bg-[#FF5733] transition-all duration-150"
                     style={{ width: `${progress?.phase === 'encoding' ? 100 : pct}%` }}
@@ -781,53 +730,52 @@ export function EffectCustomizerModal({
               )}
 
               {renderError && (
-                <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+                <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-200">
                   {renderError}
                 </p>
               )}
 
               {renderResult && (
-                <div className="space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
+                <div className="space-y-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                      <Check className="h-4 w-4" />
+                      <Check className="h-3.5 w-3.5" />
                       <span className="font-mono-tabular">
-                        {renderResult.format.toUpperCase()} · {renderResult.width}×{renderResult.height} ·{' '}
-                        {formatFileSize(renderResult.sizeBytes)}
+                        {renderResult.format.toUpperCase()} · {formatFileSize(renderResult.sizeBytes)}
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          void downloadVideoSafely(renderResult.blob, renderResult.filename);
-                        }}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                        onClick={() =>
+                          void triggerDownloadWithFeedback(renderResult.blob, renderResult.filename)
+                        }
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-white px-3 text-[11px] font-semibold text-[#07090D]"
                       >
-                        <Download className="h-3.5 w-3.5" />
-                        <span>{lang === 'bn' ? 'ডাউনলোড' : 'Download'}</span>
+                        <Download className="h-3 w-3" />
+                        <span>{lang === 'bn' ? 'সেভ' : 'Save'}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={handleShareToEditors}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-[#0D1015] px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:border-emerald-300"
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-3 text-[11px] font-semibold text-white"
                       >
-                        <Share2 className="h-3.5 w-3.5" />
-                        <span>{lang === 'bn' ? 'CapCut / এডিটর' : 'Send to Editor'}</span>
+                        <Share2 className="h-3 w-3" />
+                        <span>{lang === 'bn' ? 'এডিটর' : 'Editor'}</span>
                       </button>
                     </div>
                   </div>
 
-                  {resultBlobUrl && (
+                  {resultBlobUrl && !compact && (
                     <video
                       src={resultBlobUrl}
                       controls
                       playsInline
                       loop
                       muted
-                      className={`max-h-[190px] w-full rounded-lg border border-[#28303D] object-contain ${
+                      className={`max-h-[160px] w-full rounded-xl border border-white/10 object-contain ${
                         renderResult.backgroundUsed === 'transparent'
                           ? 'alpha-checkerboard'
                           : 'bg-black'

@@ -4,8 +4,13 @@ import {
   ExternalLink,
   Film,
   Layers,
+  Pause,
   PictureInPicture2,
+  Play,
+  RefreshCw,
+  Search,
   Share2,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   X,
@@ -13,26 +18,40 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { AdminMotionTemplateRecord, SavedExportRecord, StudioLang } from '../types/studio';
-import { shareVideoFileToApps } from '../utils/galleryStore';
+import {
+  downloadVideoSafely,
+  getAndroidNativeBridge,
+  shareVideoFileToApps,
+} from '../utils/galleryStore';
 
 interface DocumentPipApi {
   requestWindow: (opts?: { width?: number; height?: number }) => Promise<Window>;
 }
 
-const SUPPORTED_EDITORS = ['CapCut', 'InShot', 'VN Editor', 'Alight Motion', 'KineMaster', 'File Manager'];
+interface InstalledAppInfo {
+  packageName: string;
+  appName: string;
+  isKnownEditor?: boolean;
+  isConnected?: boolean;
+}
+
+const FALLBACK_EDITORS: InstalledAppInfo[] = [
+  { packageName: 'com.lemon.lvoverseas', appName: 'CapCut', isKnownEditor: true },
+  { packageName: 'com.camerasideas.instashot', appName: 'InShot', isKnownEditor: true },
+  { packageName: 'com.frontrow.vlog', appName: 'VN Editor', isKnownEditor: true },
+  { packageName: 'com.alightcreative.motion', appName: 'Alight Motion', isKnownEditor: true },
+  { packageName: 'com.nexstreaming.app.kinemasterfree', appName: 'KineMaster', isKnownEditor: true },
+];
+
+const LOCAL_CONNECTED_KEY = 'chromatypestudio_connected_apps_v1';
 
 export function OfflineIndicator({ lang }: { lang: StudioLang }) {
   const isOnline = useOnlineStatus();
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-16 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white shadow-lg">
-      <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
-      <span>
-        {lang === 'bn'
-          ? 'অফলাইন মোড — ক্যাশ করা ডেটা চালু আছে'
-          : 'Offline Mode — Cached data active'}
-      </span>
+    <div className="fixed bottom-16 md:bottom-4 left-4 z-50 rounded-xl border border-amber-400/40 bg-amber-500/90 px-3 py-1.5 text-xs font-semibold text-[#090B0F] shadow-lg backdrop-blur-md">
+      {lang === 'bn' ? 'অফলাইন মোড' : 'Offline Mode'}
     </div>
   );
 }
@@ -41,7 +60,7 @@ export function PWAInstallButton({ lang }: { lang: StudioLang }) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) {
+  if (isInstalled || getAndroidNativeBridge()?.isNativeAndroid?.()) {
     return null;
   }
 
@@ -50,10 +69,10 @@ export function PWAInstallButton({ lang }: { lang: StudioLang }) {
       <button
         type="button"
         onClick={install}
-        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-[#FF5733] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#E84926] whitespace-nowrap shrink-0"
+        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#FF5733] px-3 py-1 text-xs font-semibold text-white hover:bg-[#E84926] whitespace-nowrap shrink-0"
       >
         <Download className="h-3.5 w-3.5" />
-        <span>{lang === 'bn' ? 'অ্যাপ ইন্সটল' : 'Install App'}</span>
+        <span>{lang === 'bn' ? 'ইন্সটল' : 'Install'}</span>
       </button>
     );
   }
@@ -64,29 +83,29 @@ export function PWAInstallButton({ lang }: { lang: StudioLang }) {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#28303D] bg-[#141820] px-2.5 py-1 text-xs font-medium text-[#E6EDF3] hover:border-[#FF5733] whitespace-nowrap shrink-0"
+          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-medium text-[#E6EDF3] hover:border-white/25 whitespace-nowrap shrink-0"
         >
           <Smartphone className="h-3.5 w-3.5 text-[#FF5733]" />
-          <span>{lang === 'bn' ? 'অ্যাপ ইন্সটল' : 'Install App'}</span>
+          <span>{lang === 'bn' ? 'ইন্সটল' : 'Install'}</span>
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-            <div className="w-full max-w-sm rounded-2xl border border-[#28303D] bg-[#141820] p-6 shadow-2xl space-y-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+            <div className="glass-card w-full max-w-sm rounded-3xl p-5 space-y-4">
               <h3 className="font-display text-base font-bold text-white">
-                {lang === 'bn' ? 'iPhone / iPad-এ অ্যাপ ইন্সটল করুন' : 'Install on iPhone / iPad'}
+                {lang === 'bn' ? 'iPhone / iPad-এ ইন্সটল' : 'Install on iPhone'}
               </h3>
               <p className="text-xs leading-relaxed text-[#C9D1D9]">
                 {lang === 'bn'
-                  ? '১. Safari ব্রাউজারের নিচে Share বাটনে ট্যাপ করুন।\n২. "Add to Home Screen"-এ ট্যাপ করুন।'
-                  : '1. Tap Share in Safari toolbar.\n2. Scroll down and tap Add to Home Screen.'}
+                  ? 'Safari থেকে Share → Add to Home Screen চাপুন।'
+                  : 'Tap Share in Safari → Add to Home Screen.'}
               </p>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="w-full rounded-xl bg-[#FF5733] py-2.5 text-xs font-semibold text-white"
+                className="min-h-[42px] w-full rounded-full bg-white text-xs font-semibold text-[#090B0F]"
               >
-                {lang === 'bn' ? 'বুঝেছি' : 'Close'}
+                {lang === 'bn' ? 'ঠিক আছে' : 'Done'}
               </button>
             </div>
           </div>
@@ -119,15 +138,70 @@ export function FloatingCompanionHub({
   videos,
   onSelectTemplate,
 }: FloatingCompanionHubProps) {
-  const { isInstallable, isInstalled, install } = usePWAInstall();
+  const nativeBridge = getAndroidNativeBridge();
+  const isNative = Boolean(nativeBridge?.isNativeAndroid?.());
+
   const [pipActive, setPipActive] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [appSearch, setAppSearch] = useState('');
+  const [apps, setApps] = useState<InstalledAppInfo[]>(FALLBACK_EDITORS);
+  const [connectedPkgs, setConnectedPkgs] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(LOCAL_CONNECTED_KEY);
+      return saved ? (JSON.parse(saved) as string[]) : ['com.lemon.lvoverseas'];
+    } catch {
+      return ['com.lemon.lvoverseas'];
+    }
+  });
+  const [onlyWhenConnected, setOnlyWhenConnected] = useState(false);
+  const [overlayPaused, setOverlayPaused] = useState(false);
+  const [hasOverlayPerm, setHasOverlayPerm] = useState(false);
+  const [hasUsagePerm, setHasUsagePerm] = useState(false);
+
   const pipWinRef = useRef<Window | null>(null);
 
   const supportsDocPip =
     typeof window !== 'undefined' &&
     'documentPictureInPicture' in window &&
     Boolean((window as unknown as { documentPictureInPicture?: DocumentPipApi }).documentPictureInPicture);
+
+  const syncFromNative = () => {
+    if (!nativeBridge) return;
+    try {
+      setHasOverlayPerm(Boolean(nativeBridge.hasOverlayPermission?.()));
+      setHasUsagePerm(Boolean(nativeBridge.hasUsageStatsPermission?.()));
+
+      const cfgRaw = nativeBridge.getOverlayConfigJson?.();
+      if (cfgRaw) {
+        const cfg = JSON.parse(cfgRaw) as {
+          connectedPackages?: string[];
+          onlyWhenConnected?: boolean;
+          paused?: boolean;
+        };
+        if (Array.isArray(cfg.connectedPackages)) {
+          setConnectedPkgs(cfg.connectedPackages);
+        }
+        setOnlyWhenConnected(Boolean(cfg.onlyWhenConnected));
+        setOverlayPaused(Boolean(cfg.paused));
+      }
+
+      const appsRaw = nativeBridge.getInstalledAppsJson?.();
+      if (appsRaw) {
+        const parsed = JSON.parse(appsRaw) as InstalledAppInfo[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setApps(parsed);
+        }
+      }
+    } catch {
+      // ignore bridge parse issues
+    }
+  };
+
+  useEffect(() => {
+    if (open && isNative) {
+      syncFromNative();
+    }
+  }, [open, isNative]);
 
   useEffect(() => {
     return () => {
@@ -139,339 +213,354 @@ export function FloatingCompanionHub({
 
   if (!open) return null;
 
-  const handleOpenFloatingWindow = async () => {
-    setStatusMsg(null);
-    const pipApi = (window as unknown as { documentPictureInPicture?: DocumentPipApi })
-      .documentPictureInPicture;
+  const persistConnectedState = (
+    nextPkgs: string[],
+    nextOnlyWhenConnected: boolean,
+    nextPaused: boolean,
+  ) => {
+    setConnectedPkgs(nextPkgs);
+    setOnlyWhenConnected(nextOnlyWhenConnected);
+    setOverlayPaused(nextPaused);
+    try {
+      localStorage.setItem(LOCAL_CONNECTED_KEY, JSON.stringify(nextPkgs));
+    } catch {
+      // ignore
+    }
+    if (nativeBridge?.setConnectedAppsJson) {
+      nativeBridge.setConnectedAppsJson(
+        JSON.stringify(nextPkgs),
+        nextOnlyWhenConnected,
+        nextPaused,
+      );
+    }
+  };
 
-    if (!pipApi) {
-      onToggleFloatingOrb(true);
+  const toggleAppConnect = (pkg: string) => {
+    const exists = connectedPkgs.includes(pkg);
+    const next = exists ? connectedPkgs.filter((p) => p !== pkg) : [...connectedPkgs, pkg];
+    persistConnectedState(next, onlyWhenConnected, overlayPaused);
+    if (!exists && isNative && !hasUsagePerm) {
       setStatusMsg(
         lang === 'bn'
-          ? 'মোবাইলে ভাসমান কুইক-বাটন চালু করা হয়েছে! আর যেকোনো অ্যাপের (CapCut) উপরে চালাতে ফোনের Split Screen / Floating Window ব্যবহার করুন।'
-          : 'Floating Quick Orb enabled! For mobile overlay above CapCut, use Android Floating Window or Split Screen.',
+          ? 'কানেক্ট করা অ্যাপ ওপেন হলে অটো বাটন দেখাতে Usage Access পারমিশন দিন।'
+          : 'Grant Usage Access so the floating button detects this app automatically.',
       );
+    }
+  };
+
+  const handleOpenFloatingWindow = async () => {
+    setStatusMsg(null);
+    if (isNative) {
+      if (!nativeBridge?.hasOverlayPermission?.()) {
+        nativeBridge?.openOverlaySettings?.();
+        return;
+      }
+      nativeBridge?.openMiniWindowNow?.();
+      onClose();
+      return;
+    }
+
+    const pipApi = (window as unknown as { documentPictureInPicture?: DocumentPipApi })
+      .documentPictureInPicture;
+    if (!pipApi) {
+      onToggleFloatingOrb(true);
+      setStatusMsg(lang === 'bn' ? 'ভাসমান বাটন চালু করা হয়েছে।' : 'Floating button enabled.');
       return;
     }
 
     try {
-      const pipWin = await pipApi.requestWindow({ width: 340, height: 420 });
+      const pipWin = await pipApi.requestWindow({ width: 340, height: 480 });
       pipWinRef.current = pipWin;
       setPipActive(true);
-
       const doc = pipWin.document;
       doc.body.style.margin = '0';
-      doc.body.style.background = '#0D1015';
-      doc.body.style.color = '#F0F4F8';
-      doc.body.style.fontFamily = 'system-ui, sans-serif';
-      doc.body.style.padding = '14px';
-
-      const header = doc.createElement('div');
-      header.style.display = 'flex';
-      header.style.justifyContent = 'space-between';
-      header.style.alignItems = 'center';
-      header.style.borderBottom = '1px solid #21262D';
-      header.style.paddingBottom = '10px';
-      header.style.marginBottom = '12px';
-
-      const title = doc.createElement('strong');
-      title.textContent = 'ChromaType Mini';
-      title.style.fontSize = '14px';
-      title.style.color = '#FF5733';
-      header.appendChild(title);
-
-      const focusBtn = doc.createElement('button');
-      focusBtn.textContent = lang === 'bn' ? 'মূল উইন্ডো' : 'Open Full';
-      focusBtn.style.background = '#252C38';
-      focusBtn.style.color = '#fff';
-      focusBtn.style.border = '0';
-      focusBtn.style.borderRadius = '6px';
-      focusBtn.style.padding = '5px 10px';
-      focusBtn.style.fontSize = '11px';
-      focusBtn.style.cursor = 'pointer';
-      focusBtn.onclick = () => window.focus();
-      header.appendChild(focusBtn);
-      doc.body.appendChild(header);
-
-      const listTitle = doc.createElement('div');
-      listTitle.textContent =
-        lang === 'bn' ? 'কুইক টেমপ্লেট (ক্লিক করে চালু করুন):' : 'Quick Launch Templates:';
-      listTitle.style.fontSize = '11px';
-      listTitle.style.color = '#8B949E';
-      listTitle.style.marginBottom = '8px';
-      doc.body.appendChild(listTitle);
-
-      templates.slice(0, 6).forEach((tpl) => {
-        const btn = doc.createElement('button');
-        btn.textContent = tpl.title;
-        btn.style.display = 'block';
-        btn.style.width = '100%';
-        btn.style.textAlign = 'left';
-        btn.style.padding = '9px 10px';
-        btn.style.marginBottom = '6px';
-        btn.style.borderRadius = '8px';
-        btn.style.border = '1px solid #28303D';
-        btn.style.background = '#141820';
-        btn.style.color = '#F0F4F8';
-        btn.style.fontSize = '12px';
-        btn.style.cursor = 'pointer';
-        btn.onclick = () => {
-          onSelectTemplate(tpl);
-          window.focus();
-        };
-        doc.body.appendChild(btn);
-      });
-
-      if (videos.length > 0) {
-        const latestVideo = videos[0];
-        const dlBtn = doc.createElement('button');
-        dlBtn.textContent = `${lang === 'bn' ? 'সর্বশেষ ভিডিও ডাউনলোড:' : 'Download Latest:'} ${latestVideo.title}`;
-        dlBtn.style.width = '100%';
-        dlBtn.style.padding = '10px';
-        dlBtn.style.marginTop = '8px';
-        dlBtn.style.borderRadius = '8px';
-        dlBtn.style.border = '0';
-        dlBtn.style.background = '#FF5733';
-        dlBtn.style.color = '#fff';
-        dlBtn.style.fontWeight = '600';
-        dlBtn.style.fontSize = '12px';
-        dlBtn.style.cursor = 'pointer';
-        dlBtn.onclick = () => {
-          const url = URL.createObjectURL(latestVideo.blob);
-          const a = doc.createElement('a');
-          a.href = url;
-          a.download = `${latestVideo.title}.${latestVideo.format}`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 10000);
-        };
-        doc.body.appendChild(dlBtn);
-      }
-
+      doc.body.style.background = '#090B0F';
+      const frame = doc.createElement('iframe');
+      frame.src = `${window.location.origin}/?mini=1`;
+      frame.style.border = '0';
+      frame.style.width = '100vw';
+      frame.style.height = '100vh';
+      doc.body.appendChild(frame);
       pipWin.addEventListener('pagehide', () => {
         setPipActive(false);
         pipWinRef.current = null;
       });
     } catch {
       onToggleFloatingOrb(true);
-      setStatusMsg(
-        lang === 'bn'
-          ? 'ভাসমান কুইক বাটন চালু করা হয়েছে!'
-          : 'Floating Quick Orb enabled!',
-      );
     }
   };
 
   const handleShareLatest = async () => {
     if (videos.length === 0) {
-      setStatusMsg(
-        lang === 'bn'
-          ? 'প্রথমে যেকোনো একটি টেক্সট অ্যানিমেশন ভিডিও তৈরি করুন।'
-          : 'Create or render a video first to send it to an editor.',
-      );
+      setStatusMsg(lang === 'bn' ? 'আগে একটি ভিডিও তৈরি করুন।' : 'Create a video first.');
       return;
     }
     const latest = videos[0];
-    const res = await shareVideoFileToApps(
-      latest.blob,
-      `${latest.title}.${latest.format}`,
-      latest.title,
-    );
+    const filename = `${latest.title}.${latest.format}`;
+    const res = await shareVideoFileToApps(latest.blob, filename, latest.title);
     if (res === 'shared') {
-      setStatusMsg(
-        lang === 'bn'
-          ? 'ভিডিও এডিটর শেয়ার মেনু ওপেন হয়েছে — CapCut / InShot / VN বেছে নিন!'
-          : 'Editor share sheet opened — choose CapCut, InShot, or VN!',
-      );
+      setStatusMsg(lang === 'bn' ? 'এডিটরে শেয়ার হয়েছে।' : 'Sent to editor.');
     } else if (res === 'unsupported') {
-      const url = URL.createObjectURL(latest.blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${latest.title}.${latest.format}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 15000);
-      setStatusMsg(
-        lang === 'bn'
-          ? 'ফাইলটি সরাসরি Downloads / File Manager-এ সেভ হয়েছে!'
-          : 'Saved directly to Downloads / File Manager!',
-      );
+      await downloadVideoSafely(latest.blob, filename);
+      setStatusMsg(lang === 'bn' ? 'গ্যালারিতে সেভ হয়েছে।' : 'Saved to gallery.');
     }
   };
+
+  const filteredApps = apps.filter((app) =>
+    `${app.appName} ${app.packageName}`.toLowerCase().includes(appSearch.trim().toLowerCase()),
+  );
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={lang === 'bn' ? 'অ্যাপ ও ভাসমান উইন্ডো কানেকশন' : 'App & Floating Mode'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      aria-label={lang === 'bn' ? 'কানেক্ট অ্যাপ ও ভাসমান উইন্ডো' : 'Connected Apps & Overlay'}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-md"
     >
-      <div className="w-full max-w-[600px] rounded-2xl border border-[#28303D] bg-[#0D1015] p-6 shadow-2xl space-y-5">
-        <div className="flex items-start justify-between gap-3 border-b border-[#21262D] pb-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FF5733]">
-              <PictureInPicture2 className="h-4 w-4" />
-              <span>{lang === 'bn' ? 'গেমিং-স্টাইল ভাসমান মোড ও এডিটর কানেক্ট' : 'Floating Mode & Editor Connect'}</span>
-            </div>
-            <h2 className="font-display text-lg font-bold text-white">
-              {lang === 'bn'
-                ? 'অ্যাপ ইন্সটল, মিনি-উইন্ডো ও CapCut কানেকশন'
-                : 'Install App, Floating Window & Editor Sync'}
+      <div className="glass-card flex max-h-[90vh] w-full max-w-[540px] flex-col overflow-hidden rounded-3xl shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
+          <div className="flex items-center gap-2">
+            <PictureInPicture2 className="h-4 w-4 text-[#FF5733]" />
+            <h2 className="font-display text-base font-bold text-white">
+              {lang === 'bn' ? 'ভাসমান মিনি-উইন্ডো ও অ্যাপ কানেক্ট' : 'Floating Window & App Connect'}
             </h2>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#28303D] bg-[#141820] text-[#8B949E] hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* 1. PWA App Install Permission */}
-        <div className="rounded-xl border border-[#21262D] bg-[#141820] p-4 flex items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="text-xs font-semibold text-white">
-              {lang === 'bn' ? '১. ফোনে অ্যাপ ইন্সটল করুন' : '1. Install App on Device'}
-            </div>
-            <p className="text-[11px] text-[#8B949E]">
-              {isInstalled
-                ? lang === 'bn'
-                  ? 'অ্যাপটি ইতোমধ্যে Standalone অ্যাপ হিসেবে ইন্সটল করা আছে।'
-                  : 'App is installed and running in standalone mode.'
-                : lang === 'bn'
-                  ? 'হোম স্ক্রিনে ইন্সটল করলে সরাসরি অ্যাপ হিসেবে দ্রুত ওপেন হবে।'
-                  : 'Install to home screen for instant native-like launch.'}
-            </p>
-          </div>
-          {isInstalled ? (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-300 shrink-0">
-              <Check className="h-4 w-4" />
-              <span>{lang === 'bn' ? 'ইন্সটল্ড' : 'Installed'}</span>
-            </span>
-          ) : isInstallable ? (
-            <button
-              type="button"
-              onClick={install}
-              className="rounded-lg bg-[#FF5733] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#E84926] shrink-0"
-            >
-              {lang === 'bn' ? 'ইন্সটল করুন' : 'Install'}
-            </button>
-          ) : (
-            <span className="text-[11px] text-[#8B949E] shrink-0">
-              {lang === 'bn' ? 'ব্রাউজার মেনু → Add to Home' : 'Browser Menu → Install'}
-            </span>
-          )}
-        </div>
-
-        {/* 2. Floating Mini Window + Quick Orb */}
-        <div className="rounded-xl border border-[#21262D] bg-[#141820] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="text-xs font-semibold text-white">
-                {lang === 'bn'
-                  ? '২. ভাসমান মিনি-উইন্ডো ও কুইক বাটন (Overlay Mode)'
-                  : '2. Floating Mini Window & Quick Orb'}
-              </div>
-              <p className="text-[11px] text-[#8B949E]">
-                {supportsDocPip
-                  ? lang === 'bn'
-                    ? 'মিনি-উইন্ডো চালু করলে এটি অন্য উইন্ডোর উপরে ভাসমান থাকবে।'
-                    : 'Opens an always-on-top mini window above other windows.'
-                  : lang === 'bn'
-                    ? 'ছোট ভাসমান বাটন চালু করুন — ১ ক্লিকেই টেমপ্লেট ও ডাউনলোড মেনু খুলবে।'
-                    : 'Toggle floating quick orb for 1-tap access to templates & exports.'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5">
+            {isNative && (
               <button
                 type="button"
-                onClick={() => onToggleFloatingOrb(!floatingOrbEnabled)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  floatingOrbEnabled
-                    ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
-                    : 'border-[#28303D] bg-[#0D1015] text-[#C9D1D9]'
-                }`}
+                onClick={syncFromNative}
+                aria-label="Refresh status"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#9DA7B3] hover:text-white"
               >
-                {floatingOrbEnabled
-                  ? lang === 'bn'
-                    ? 'কুইক বাটন: চালু'
-                    : 'Orb: ON'
-                  : lang === 'bn'
-                    ? 'কুইক বাটন: বন্ধ'
-                    : 'Orb: OFF'}
+                <RefreshCw className="h-3.5 w-3.5" />
               </button>
-
-              {supportsDocPip && (
-                <button
-                  type="button"
-                  onClick={handleOpenFloatingWindow}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF5733] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#E84926]"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span>
-                    {pipActive
-                      ? lang === 'bn'
-                        ? 'ভাসমান চলছে'
-                        : 'PiP Active'
-                      : lang === 'bn'
-                        ? 'মিনি-উইন্ডো খুলুন'
-                        : 'Pop Out'}
-                  </span>
-                </button>
-              )}
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#9DA7B3] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-
-          <p className="rounded-lg border border-[#242B36] bg-[#0D1015] p-2.5 text-[11px] leading-relaxed text-[#9DA7B3]">
-            {lang === 'bn'
-              ? 'নোট: Android-এ সরাসরি CapCut-এর ওপরে গেম-টার্বোর মতো সিস্টেম ওভারলে দিতে চাইলে ফোনের Recent Apps থেকে CapCut ও ChromaType-কে Split Screen / Floating Window-তে ওপেন করুন (ওয়েব অ্যাপ হিসেবে ব্রাউজারে সিস্টেম Accessibility পারমিশন থাকে না)।'
-              : 'Note: Web PWAs run safely inside the browser sandbox (native Android Accessibility/Overlay above other apps requires an Android APK). On Android, open ChromaType + CapCut side-by-side via Split Screen or Floating Window.'}
-          </p>
         </div>
 
-        {/* 3. Direct Editor Connect */}
-        <div className="rounded-xl border border-[#21262D] bg-[#141820] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-white">
-                {lang === 'bn'
-                  ? '৩. ভিডিও এডিটর ও ফাইল ম্যানেজার কানেক্ট'
-                  : '3. Connect Video Editors & File Manager'}
-              </div>
-              <p className="text-[11px] text-[#8B949E]">
-                {lang === 'bn'
-                  ? 'তৈরি করা ভিডিও সরাসরি সব ভিডিও এডিটিং অ্যাপে পাঠান।'
-                  : 'Send rendered videos straight to your editing apps.'}
-              </p>
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+          {/* Native Permissions Status (only shown inside APK) */}
+          {isNative && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => nativeBridge?.openOverlaySettings?.()}
+                className={`flex min-h-[44px] items-center justify-between rounded-2xl border px-3.5 py-2 text-left text-xs transition-colors ${
+                  hasOverlayPerm
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                <span className="font-medium truncate">
+                  {lang === 'bn' ? 'ওভারলে পারমিশন' : 'Overlay Permission'}
+                </span>
+                <span className="font-semibold shrink-0">
+                  {hasOverlayPerm ? 'ON' : lang === 'bn' ? 'দিন' : 'Grant'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => nativeBridge?.openUsageStatsSettings?.()}
+                className={`flex min-h-[44px] items-center justify-between rounded-2xl border px-3.5 py-2 text-left text-xs transition-colors ${
+                  hasUsagePerm
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                <span className="font-medium truncate">
+                  {lang === 'bn' ? 'অ্যাপ মনিটর পারমিশন' : 'Usage Access'}
+                </span>
+                <span className="font-semibold shrink-0">
+                  {hasUsagePerm ? 'ON' : lang === 'bn' ? 'দিন' : 'Grant'}
+                </span>
+              </button>
             </div>
+          )}
+
+          {/* Quick Floating Actions */}
+          <div className="flex flex-wrap items-center gap-2">
+            {(isNative || supportsDocPip) && (
+              <button
+                type="button"
+                onClick={handleOpenFloatingWindow}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#090B0F] hover:bg-white/90 whitespace-nowrap"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>
+                  {pipActive
+                    ? lang === 'bn'
+                      ? 'মিনি-উইন্ডো চালু'
+                      : 'Mini Active'
+                    : lang === 'bn'
+                      ? 'মিনি-উইন্ডো খুলুন'
+                      : 'Open Mini Window'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isNative) {
+                  persistConnectedState(connectedPkgs, onlyWhenConnected, !overlayPaused);
+                } else {
+                  onToggleFloatingOrb(!floatingOrbEnabled);
+                }
+              }}
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border px-4 text-xs font-semibold whitespace-nowrap ${
+                (isNative ? !overlayPaused : floatingOrbEnabled)
+                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                  : 'border-white/10 bg-white/[0.04] text-[#C9D1D9]'
+              }`}
+            >
+              {(isNative ? !overlayPaused : floatingOrbEnabled) ? (
+                <Pause className="h-3.5 w-3.5" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {(isNative ? !overlayPaused : floatingOrbEnabled)
+                  ? lang === 'bn'
+                    ? 'ভাসমান চালু'
+                    : 'Overlay Active'
+                  : lang === 'bn'
+                    ? 'পজ করা আছে'
+                    : 'Paused'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={handleShareLatest}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 shrink-0"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-4 text-xs font-medium text-white hover:border-white/25 whitespace-nowrap"
             >
-              <Share2 className="h-3.5 w-3.5" />
-              <span>{lang === 'bn' ? 'এডিটরে পাঠান' : 'Send to Editor'}</span>
+              <Share2 className="h-3.5 w-3.5 text-[#FF5733]" />
+              <span>{lang === 'bn' ? 'শেয়ার' : 'Share'}</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
-            {SUPPORTED_EDITORS.map((ed) => (
-              <div
-                key={ed}
-                className="flex items-center gap-1.5 rounded-lg border border-[#242B36] bg-[#0D1015] px-2.5 py-2 text-[11px] font-medium text-[#E6EDF3]"
-              >
-                <Check className="h-3 w-3 text-emerald-400 shrink-0" />
-                <span className="truncate">{ed}</span>
+          {/* Connected Apps Selector */}
+          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#FF5733]" />
+                <span>
+                  {lang === 'bn'
+                    ? `কানেক্টেড অ্যাপ (${connectedPkgs.length})`
+                    : `Connected Apps (${connectedPkgs.length})`}
+                </span>
               </div>
-            ))}
-          </div>
-        </div>
 
-        {statusMsg && <p className="text-xs text-emerald-300">{statusMsg}</p>}
+              {isNative && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    persistConnectedState(connectedPkgs, !onlyWhenConnected, overlayPaused)
+                  }
+                  className={`min-h-[30px] rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                    onlyWhenConnected
+                      ? 'border-[#FF5733]/60 bg-[#FF5733]/15 text-[#FF8A70]'
+                      : 'border-white/10 bg-white/[0.04] text-[#9DA7B3]'
+                  }`}
+                >
+                  {onlyWhenConnected
+                    ? lang === 'bn'
+                      ? 'শুধু কানেক্টেড অ্যাপে'
+                      : 'Connected Only'
+                    : lang === 'bn'
+                      ? 'সব অ্যাপে ভাসমান'
+                      : 'Always Floating'}
+                </button>
+              )}
+            </div>
+
+            {apps.length > 5 && (
+              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3">
+                <Search className="h-3.5 w-3.5 text-[#8B949E]" />
+                <input
+                  type="search"
+                  value={appSearch}
+                  onChange={(e) => setAppSearch(e.target.value)}
+                  placeholder={lang === 'bn' ? 'অ্যাপ খুঁজুন...' : 'Filter apps...'}
+                  className="min-h-[36px] w-full bg-transparent text-xs text-white placeholder-[#6E7681] focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-1">
+              {filteredApps.map((app) => {
+                const isConnected = connectedPkgs.includes(app.packageName);
+                return (
+                  <button
+                    key={app.packageName}
+                    type="button"
+                    onClick={() => toggleAppConnect(app.packageName)}
+                    className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
+                      isConnected
+                        ? 'border-emerald-500/45 bg-emerald-500/12 text-white'
+                        : 'border-white/[0.07] bg-white/[0.02] text-[#C9D1D9] hover:border-white/20'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold">{app.appName}</div>
+                      {app.isKnownEditor && (
+                        <div className="text-[10px] text-[#8B949E]">Video Editor</div>
+                      )}
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        isConnected
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-white/[0.06] text-[#9DA7B3]'
+                      }`}
+                    >
+                      {isConnected && <Check className="h-2.5 w-2.5" />}
+                      <span>
+                        {isConnected
+                          ? lang === 'bn'
+                            ? 'যুক্ত'
+                            : 'Linked'
+                          : lang === 'bn'
+                            ? 'যুক্ত করুন'
+                            : 'Connect'}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {templates.length > 0 && (
+            <div className="grid grid-cols-2 gap-2">
+              {templates.slice(0, 4).map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => onSelectTemplate(tpl)}
+                  className="flex min-h-[42px] items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-left text-xs text-white hover:border-[#FF5733]"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#FF5733] shrink-0" />
+                  <span className="truncate">{tpl.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {statusMsg && <p className="text-xs text-emerald-300">{statusMsg}</p>}
+        </div>
       </div>
     </div>
   );
@@ -498,16 +587,15 @@ export function FloatingQuickOrb({
 }: FloatingQuickOrbProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  if (!visible) return null;
+  // Inside native Android APK, the system FloatingOverlayService already renders the real draggable CT bubble!
+  if (!visible || getAndroidNativeBridge()?.isNativeAndroid?.()) return null;
 
   return (
     <div className="fixed bottom-20 md:bottom-6 right-4 z-40 flex flex-col items-end gap-2">
       {drawerOpen && (
-        <div className="w-[260px] rounded-2xl border border-[#28303D] bg-[#0D1015]/95 p-3.5 shadow-2xl backdrop-blur-md space-y-3">
-          <div className="flex items-center justify-between border-b border-[#21262D] pb-2">
-            <span className="text-xs font-bold text-white">
-              {lang === 'bn' ? 'কুইক এডিটর মেনু' : 'Quick Studio Menu'}
-            </span>
+        <div className="glass-card w-[248px] rounded-2xl p-3 shadow-2xl space-y-2.5">
+          <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
+            <span className="text-xs font-bold text-white">ChromaType Mini</span>
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
@@ -519,7 +607,7 @@ export function FloatingQuickOrb({
           </div>
 
           {templates.length > 0 && (
-            <div className="space-y-1.5 max-h-[160px] overflow-y-auto">
+            <div className="space-y-1.5 max-h-[150px] overflow-y-auto">
               {templates.slice(0, 4).map((tpl) => (
                 <button
                   key={tpl.id}
@@ -528,7 +616,7 @@ export function FloatingQuickOrb({
                     setDrawerOpen(false);
                     onSelectTemplate(tpl);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg border border-[#21262D] bg-[#141820] px-2.5 py-2 text-left text-xs text-white hover:border-[#FF5733]"
+                  className="flex min-h-[38px] w-full items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-2.5 text-left text-xs text-white hover:border-[#FF5733]"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-[#FF5733] shrink-0" />
                   <span className="truncate">{tpl.title}</span>
@@ -537,17 +625,17 @@ export function FloatingQuickOrb({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2 pt-1">
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
             <button
               type="button"
               onClick={() => {
                 setDrawerOpen(false);
                 onOpenVideos();
               }}
-              className="flex items-center justify-center gap-1 rounded-lg border border-[#28303D] bg-[#141820] py-2 text-[11px] font-medium text-white hover:border-[#FF5733]"
+              className="flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] text-[11px] font-medium text-white hover:border-[#FF5733]"
             >
               <Film className="h-3.5 w-3.5 text-[#FF5733]" />
-              <span>{lang === 'bn' ? `ভিডিও (${videos.length})` : `Videos (${videos.length})`}</span>
+              <span className="font-mono-tabular">{videos.length}</span>
             </button>
 
             <button
@@ -556,7 +644,7 @@ export function FloatingQuickOrb({
                 setDrawerOpen(false);
                 onOpenCompanionHub();
               }}
-              className="flex items-center justify-center gap-1 rounded-lg bg-[#FF5733] py-2 text-[11px] font-semibold text-white hover:bg-[#E84926]"
+              className="flex min-h-[38px] items-center justify-center gap-1 rounded-xl bg-white text-[11px] font-semibold text-[#090B0F] hover:bg-white/90"
             >
               <Layers className="h-3.5 w-3.5" />
               <span>{lang === 'bn' ? 'কানেক্ট' : 'Connect'}</span>
@@ -569,7 +657,7 @@ export function FloatingQuickOrb({
         type="button"
         onClick={() => setDrawerOpen((s) => !s)}
         aria-label={lang === 'bn' ? 'ভাসমান স্টুডিও বাটন' : 'Floating studio button'}
-        className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#FF5733]/60 bg-[#0D1015]/95 text-[#FF5733] shadow-2xl backdrop-blur-md hover:scale-105 transition-transform"
+        className="flex h-12 w-12 items-center justify-center rounded-full border border-[#FF5733]/70 bg-[#0B0E14]/90 text-[#FF5733] shadow-2xl backdrop-blur-xl hover:scale-105 transition-transform"
       >
         <PictureInPicture2 className="h-5 w-5" />
       </button>

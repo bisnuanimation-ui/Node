@@ -16,6 +16,7 @@ import {
   OfflineIndicator,
 } from './components/FloatingStudioCompanion';
 import { GalleryView } from './components/GalleryView';
+import { GoogleSearchView } from './components/GoogleSearchView';
 import { ShowcaseHomeView } from './components/ShowcaseHomeView';
 import { StudioView, TopBar } from './components/TopBar';
 import { auth, googleProvider, testFirestoreConnection } from './firebase/client';
@@ -74,14 +75,14 @@ class StudioErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#0D1015] p-6 text-white">
-          <div className="max-w-md rounded-xl border border-red-500/40 bg-[#141820] p-6 space-y-3">
+        <div className="studio-aura-bg flex min-h-screen items-center justify-center p-6 text-white">
+          <div className="glass-card max-w-md rounded-3xl p-6 space-y-3">
             <h2 className="font-display text-lg font-bold">Something went wrong</h2>
             <p className="text-xs text-[#9DA7B3] break-words">{this.state.message}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="rounded-lg bg-[#FF5733] px-4 py-2 text-xs font-semibold text-white"
+              className="rounded-full bg-[#FF5733] px-4 py-2 text-xs font-semibold text-white"
             >
               Reload App
             </button>
@@ -104,6 +105,10 @@ function loadInitialLang(): StudioLang {
 }
 
 function StudioApp() {
+  const isMiniWindow =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mini') === '1';
+
   const [lang, setLang] = useState<StudioLang>(loadInitialLang);
   const [activeView, setActiveView] = useState<StudioView>('showcase');
   const [galleryItems, setGalleryItems] = useState<SavedExportRecord[]>([]);
@@ -278,7 +283,7 @@ function StudioApp() {
 
   if (!authReady || (user && !profileReady)) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0D1015] text-sm text-[#8B949E]">
+      <div className="studio-aura-bg flex min-h-screen items-center justify-center text-sm text-[#8B949E]">
         {lang === 'bn' ? 'স্টুডিও লোড হচ্ছে...' : 'Loading studio...'}
       </div>
     );
@@ -294,7 +299,11 @@ function StudioApp() {
   const remainingDays = userProfile ? getRemainingDays(userProfile.expiresAtMs) : 0;
 
   return (
-    <div className="min-h-screen bg-[#0D1015] text-[#F0F4F8] pb-20 md:pb-10">
+    <div
+      className={`studio-aura-bg min-h-screen text-[#F0F4F8] ${
+        isMiniWindow ? 'pb-4' : 'pb-20 md:pb-10'
+      }`}
+    >
       <TopBar
         activeView={activeView}
         onChangeView={setActiveView}
@@ -304,12 +313,17 @@ function StudioApp() {
         userEmail={user.email}
         remainingDays={remainingDays}
         isAdmin={isAdminUser}
+        compact={isMiniWindow}
         onOpenPlans={() => setShowPlanModal(true)}
         onOpenFloatingHub={() => setFloatingHubOpen(true)}
         onSignOut={handleSignOut}
       />
 
-      <main className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 sm:py-8">
+      <main
+        className={
+          isMiniWindow ? 'px-2.5 py-3' : 'mx-auto max-w-[1320px] px-3.5 py-5 sm:px-6 sm:py-7'
+        }
+      >
         {activeView === 'showcase' && (
           <ShowcaseHomeView
             lang={lang}
@@ -317,6 +331,7 @@ function StudioApp() {
             materials={materials}
             videos={galleryItems}
             isAdmin={isAdminUser}
+            compact={isMiniWindow}
             onSelectHtmlEffect={(item) => {
               if (!hasActiveAccess) {
                 setShowPlanModal(true);
@@ -338,7 +353,9 @@ function StudioApp() {
           />
         )}
 
-        {activeView === 'admin' && isAdminUser && (
+        {activeView === 'search' && <GoogleSearchView lang={lang} compact={isMiniWindow} />}
+
+        {activeView === 'admin' && isAdminUser && !isMiniWindow && (
           <AdminPanelView
             lang={lang}
             user={user}
@@ -366,10 +383,11 @@ function StudioApp() {
       <EffectCustomizerModal
         lang={lang}
         effect={selectedHtmlEffect}
+        compact={isMiniWindow}
         onClose={() => setSelectedHtmlEffect(null)}
         onSaveExportedRecord={handleSaveVideoRecord}
         onEditCodeInAdmin={
-          isAdminUser
+          isAdminUser && !isMiniWindow
             ? (fx) => {
                 try {
                   localStorage.setItem(
@@ -404,15 +422,17 @@ function StudioApp() {
         />
       )}
 
-      <FloatingQuickOrb
-        lang={lang}
-        visible={floatingOrbEnabled && !selectedHtmlEffect && !floatingHubOpen && hasActiveAccess}
-        templates={adminMotionTemplates}
-        videos={galleryItems}
-        onSelectTemplate={(tpl) => setSelectedHtmlEffect(tpl)}
-        onOpenVideos={() => setActiveView('videos')}
-        onOpenCompanionHub={() => setFloatingHubOpen(true)}
-      />
+      {!isMiniWindow && (
+        <FloatingQuickOrb
+          lang={lang}
+          visible={floatingOrbEnabled && !selectedHtmlEffect && !floatingHubOpen && hasActiveAccess}
+          templates={adminMotionTemplates}
+          videos={galleryItems}
+          onSelectTemplate={(tpl) => setSelectedHtmlEffect(tpl)}
+          onOpenVideos={() => setActiveView('videos')}
+          onOpenCompanionHub={() => setFloatingHubOpen(true)}
+        />
+      )}
 
       <FloatingCompanionHub
         lang={lang}

@@ -224,7 +224,15 @@ async function startServer() {
       const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
       const ext = safeName.split('.').pop()?.toLowerCase();
       const mimeType =
-        ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : 'video/mp4';
+        ext === 'webm'
+          ? 'video/webm'
+          : ext === 'mov'
+            ? 'video/quicktime'
+            : ext === 'png'
+              ? 'image/png'
+              : ext === 'jpg' || ext === 'jpeg'
+                ? 'image/jpeg'
+                : 'video/mp4';
 
       const token = cacheRenderedVideo(body, mimeType, safeName);
       res.json({
@@ -234,6 +242,108 @@ async function startServer() {
       });
     },
   );
+
+  app.post('/api/google-search', express.json({ limit: '64kb' }), async (req, res) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 300) : '';
+    const lang = req.body?.language === 'en' ? 'en' : 'bn';
+    if (!query) {
+      res.status(400).json({ error: 'Search query is required.' });
+      return;
+    }
+
+    const customKey = process.env.GOOGLE_SEARCH_API_KEY?.trim();
+    const customCx = process.env.GOOGLE_SEARCH_CX?.trim();
+
+    if (customKey && customCx) {
+      try {
+        const searchUrl = new URL('https://www.googleapis.com/customsearch/v1');
+        searchUrl.searchParams.set('key', customKey);
+        searchUrl.searchParams.set('cx', customCx);
+        searchUrl.searchParams.set('q', query);
+        searchUrl.searchParams.set('num', '8');
+        const cseRes = await fetch(searchUrl.toString());
+        if (cseRes.ok) {
+          const cseData = (await cseRes.json()) as {
+            items?: Array<{ title?: string; link?: string; snippet?: string; displayLink?: string }>;
+          };
+          const results = (cseData.items || []).map((item) => ({
+            title: item.title || item.link || 'Result',
+            url: item.link || '',
+            domain: item.displayLink || '',
+            snippet: item.snippet || '',
+          }));
+          res.json({
+            engine: 'custom-search',
+            summary: '',
+            results,
+          });
+          return;
+        }
+      } catch {
+        // Fall through to Gemini Search Grounding
+      }
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'Google Search requires GEMINI_API_KEY or GOOGLE_SEARCH_API_KEY + GOOGLE_SEARCH_CX in Secrets.',
+      });
+      return;
+    }
+
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Search the web for: "${query}". Provide a concise, helpful answer (${lang === 'bn' ? 'in clear Bengali' : 'in clear English'}) with key facts and creator takeaways.`,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      });
+
+      const chunks =
+        (
+          response.candidates?.[0]?.groundingMetadata?.groundingChunks as
+            | Array<{ web?: { uri?: string; title?: string } }>
+            | undefined
+        ) || [];
+
+      const seen = new Set<string>();
+      const results = chunks
+        .filter((c) => c.web?.uri)
+        .map((c) => {
+          const uri = c.web?.uri || '';
+          let domain = '';
+          try {
+            domain = new URL(uri).hostname.replace(/^www\./, '');
+          } catch {
+            domain = '';
+          }
+          return {
+            title: c.web?.title || domain || uri,
+            url: uri,
+            domain,
+            snippet: '',
+          };
+        })
+        .filter((item) => {
+          if (!item.url || seen.has(item.url)) return false;
+          seen.add(item.url);
+          return true;
+        })
+        .slice(0, 10);
+
+      res.json({
+        engine: 'google-grounding',
+        summary: (response.text || '').trim(),
+        results,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google search failed.';
+      res.status(502).json({ error: msg });
+    }
+  });
 
   app.post('/api/generate-script', express.json({ limit: '1mb' }), async (req, res) => {
     const ai = getGeminiClient();

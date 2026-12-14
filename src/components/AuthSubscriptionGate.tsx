@@ -1,14 +1,4 @@
-import {
-  Check,
-  Clock,
-  Copy,
-  LogIn,
-  LogOut,
-  MessageCircle,
-  ShieldCheck,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { Check, Copy, LogIn, LogOut, MessageCircle, X } from 'lucide-react';
 import { useState } from 'react';
 import {
   buildWhatsAppPurchaseUrl,
@@ -39,8 +29,8 @@ export function AuthGateScreen({ lang, onGoogleSignIn, onChangeLang }: AuthGateS
         err instanceof Error
           ? err.message
           : lang === 'bn'
-            ? 'Google সাইনআপ সফল হয়নি। পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।'
-            : 'Google sign-in failed. Allow popups and try again.',
+            ? 'সাইন ইন সফল হয়নি। আবার চেষ্টা করুন।'
+            : 'Sign-in failed. Please try again.',
       );
     } finally {
       setSigningIn(false);
@@ -48,17 +38,17 @@ export function AuthGateScreen({ lang, onGoogleSignIn, onChangeLang }: AuthGateS
   };
 
   return (
-    <div className="min-h-screen bg-[#0D1015] text-[#F0F4F8] flex flex-col">
-      <header className="h-14 border-b border-[#21262D] px-4 sm:px-6 flex items-center justify-between">
+    <div className="studio-aura-bg min-h-screen text-[#F0F4F8] flex flex-col">
+      <header className="h-14 border-b border-white/[0.06] px-4 sm:px-6 flex items-center justify-between">
         <span className="font-display text-lg font-bold tracking-tight text-white">
           ChromaType
         </span>
-        <div className="flex items-center gap-1 rounded-lg border border-[#21262D] bg-[#141820] p-1">
+        <div className="glass-pill flex items-center gap-1 rounded-full p-1">
           <button
             type="button"
             onClick={() => onChangeLang('bn')}
-            className={`min-h-[30px] rounded-md px-2.5 py-1 text-xs font-medium ${
-              lang === 'bn' ? 'bg-[#252C38] text-white' : 'text-[#8B949E] hover:text-white'
+            className={`min-h-[28px] rounded-full px-3 text-xs font-medium transition-colors ${
+              lang === 'bn' ? 'bg-white text-[#07090D]' : 'text-[#8B949E] hover:text-white'
             }`}
           >
             বাংলা
@@ -66,8 +56,8 @@ export function AuthGateScreen({ lang, onGoogleSignIn, onChangeLang }: AuthGateS
           <button
             type="button"
             onClick={() => onChangeLang('en')}
-            className={`min-h-[30px] rounded-md px-2.5 py-1 text-xs font-medium ${
-              lang === 'en' ? 'bg-[#252C38] text-white' : 'text-[#8B949E] hover:text-white'
+            className={`min-h-[28px] rounded-full px-3 text-xs font-medium transition-colors ${
+              lang === 'en' ? 'bg-white text-[#07090D]' : 'text-[#8B949E] hover:text-white'
             }`}
           >
             EN
@@ -75,102 +65,67 @@ export function AuthGateScreen({ lang, onGoogleSignIn, onChangeLang }: AuthGateS
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-[820px] rounded-2xl border border-[#21262D] bg-[#141820] p-6 sm:p-8 shadow-2xl space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#21262D] pb-6">
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#FF5733]">
-                <Sparkles className="h-4 w-4" />
-                <span>
-                  {lang === 'bn'
-                    ? '৭ দিনের ফ্রি ট্রায়ালসহ শুরু করুন'
-                    : 'Start with a 7-Day Free Trial'}
-                </span>
-              </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                {lang === 'bn'
-                  ? 'Google অ্যাকাউন্ট দিয়ে সাইনআপ করুন'
-                  : 'Sign up with Google to Enter'}
-              </h1>
-              <p className="max-w-xl text-sm text-[#8B949E]">
-                {lang === 'bn'
-                  ? 'যেকোনো রঙের ব্যাকগ্রাউন্ড, আইকনিক মডেল বা ব্যাকগ্রাউন্ড ছাড়াই কাস্টম টেক্সট অ্যানিমেশন ভিডিও তৈরি করতে আপনার Gmail দিয়ে লগইন করুন।'
-                  : 'Sign in with your Gmail to unlock custom any-color, iconic model, or transparent animated text videos with an instant 7-day free trial.'}
-              </p>
+      <main className="flex-1 flex items-center justify-center p-4">
+        <div className="glass-card w-full max-w-[440px] rounded-3xl p-6 sm:p-7 shadow-2xl space-y-6">
+          <div className="text-center space-y-2">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-white/15 bg-white/[0.05] font-display text-sm font-bold text-[#FF5733]">
+              CT
             </div>
-
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={handleLogin}
-              className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2.5 rounded-xl bg-white px-6 py-3 text-sm font-semibold text-[#0D1015] hover:bg-[#E6EDF3] transition-colors disabled:opacity-60 whitespace-nowrap"
-            >
-              <LogIn className="h-4 w-4" />
-              <span>
-                {signingIn
-                  ? lang === 'bn'
-                    ? 'সাইন ইন হচ্ছে...'
-                    : 'Signing in...'
-                  : lang === 'bn'
-                    ? 'Google দিয়ে এগিয়ে যান'
-                    : 'Continue with Google'}
-              </span>
-            </button>
+            <h1 className="font-display text-2xl font-bold text-white">
+              {lang === 'bn' ? 'ChromaType স্টুডিও' : 'Sign In'}
+            </h1>
+            <p className="text-xs text-[#8B949E]">
+              {lang === 'bn' ? '৭ দিন ফ্রি ট্রায়াল' : '7-Day Free Trial Included'}
+            </p>
           </div>
 
+          <button
+            type="button"
+            disabled={signingIn}
+            onClick={handleLogin}
+            className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-full bg-white px-5 text-sm font-semibold text-[#07090D] hover:bg-white/90 active:scale-[0.99] transition-all disabled:opacity-60"
+          >
+            <LogIn className="h-4 w-4" />
+            <span>
+              {signingIn
+                ? lang === 'bn'
+                  ? 'সাইন ইন হচ্ছে...'
+                  : 'Signing in...'
+                : lang === 'bn'
+                  ? 'Google দিয়ে শুরু করুন'
+                  : 'Continue with Google'}
+            </span>
+          </button>
+
           {error && (
-            <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+            <p className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200 text-center">
               {error}
             </p>
           )}
 
-          {/* Trial + Monthly Plan Summary */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9DA7B3]">
-              <span className="font-semibold text-white">
-                {lang === 'bn'
-                  ? 'ফ্রি ট্রায়াল ও মাসিক প্যাকেজসমূহ'
-                  : 'Free Trial & Monthly Packages'}
-              </span>
-              <span className="font-mono-tabular">
-                {lang === 'bn'
-                  ? `পেমেন্ট WhatsApp: ${WHATSAPP_NUMBER_DISPLAY}`
-                  : `Payment WhatsApp: ${WHATSAPP_NUMBER_DISPLAY}`}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <div className="rounded-xl border border-emerald-500/30 bg-[#0D1015] p-4 space-y-1">
-                <div className="text-xs font-semibold text-emerald-300">
-                  {lang === 'bn' ? 'ফ্রি ট্রায়াল' : 'Free Trial'}
-                </div>
-                <div className="font-mono-tabular text-xl font-bold text-white">
-                  {lang === 'bn' ? '৭ দিন ফ্রি' : '7 Days Free'}
-                </div>
-                <p className="text-[11px] text-[#8B949E]">
-                  {lang === 'bn'
-                    ? 'সাইনআপ করলেই সাথে সাথে চালু'
-                    : 'Active immediately on signup'}
-                </p>
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-3">
+              <div className="text-[11px] font-medium text-emerald-300">
+                {lang === 'bn' ? 'ফ্রি ট্রায়াল' : 'Free Trial'}
               </div>
-
-              {SUBSCRIPTION_PLANS.map((plan) => (
-                <div
-                  key={plan.id}
-                  className="rounded-xl border border-[#21262D] bg-[#0D1015] p-4 space-y-1"
-                >
-                  <div className="text-xs font-semibold text-[#C9D1D9]">
-                    {lang === 'bn' ? plan.labelBn : plan.labelEn}
-                  </div>
-                  <div className="font-mono-tabular text-xl font-bold text-white">
-                    ৳{plan.priceBdt}
-                  </div>
-                  <p className="text-[11px] text-[#8B949E]">
-                    {lang === 'bn' ? `${plan.days} দিন অ্যাক্সেস` : `${plan.days} days access`}
-                  </p>
-                </div>
-              ))}
+              <div className="font-mono-tabular text-base font-bold text-white mt-0.5">
+                {lang === 'bn' ? '৭ দিন' : '7 Days'}
+              </div>
             </div>
+
+            {SUBSCRIPTION_PLANS.map((plan) => (
+              <div
+                key={plan.id}
+                className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-3"
+              >
+                <div className="text-[11px] font-medium text-[#9DA7B3]">
+                  {lang === 'bn' ? plan.labelBn : plan.labelEn}
+                </div>
+                <div className="font-mono-tabular text-base font-bold text-white mt-0.5">
+                  ৳{plan.priceBdt}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </main>
@@ -206,7 +161,7 @@ export function UpgradePlanModal({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   };
 
@@ -214,33 +169,25 @@ export function UpgradePlanModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={lang === 'bn' ? 'সাবস্ক্রিপশন ও WhatsApp পেমেন্ট' : 'Subscription & WhatsApp'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+      aria-label={lang === 'bn' ? 'সাবস্ক্রিপশন প্ল্যান' : 'Subscription Plan'}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-md"
     >
-      <div className="w-full max-w-[680px] rounded-2xl border border-[#28303D] bg-[#0D1015] p-6 shadow-2xl space-y-5">
-        <div className="flex items-start justify-between gap-3 border-b border-[#21262D] pb-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#FF5733]">
-              <Clock className="h-3.5 w-3.5" />
-              <span>
-                {blocking
-                  ? lang === 'bn'
-                    ? 'আপনার ফ্রি ট্রায়াল বা মেয়াদ শেষ হয়েছে'
-                    : 'Your Free Trial or Plan Has Expired'
-                  : lang === 'bn'
-                    ? `বর্তমান মেয়াদ বাকি: ${remainingDays} দিন`
-                    : `Active Plan: ${remainingDays} days remaining`}
-              </span>
+      <div className="glass-card w-full max-w-[560px] rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="text-xs font-semibold text-[#FF5733]">
+              {blocking
+                ? lang === 'bn'
+                  ? 'মেয়াদ শেষ হয়েছে'
+                  : 'Plan Expired'
+                : lang === 'bn'
+                  ? `বাকি: ${remainingDays} দিন`
+                  : `${remainingDays} days left`}
             </div>
-            <h2 className="font-display text-xl font-bold text-white">
-              {lang === 'bn'
-                ? 'মাসিক প্ল্যান নিন ও অ্যাডমিন পারমিশন চালু করুন'
-                : 'Choose a Monthly Plan'}
+            <h2 className="font-display text-lg font-bold text-white">
+              {lang === 'bn' ? 'প্ল্যান বেছে নিন' : 'Choose Plan'}
             </h2>
-            <p className="text-xs text-[#8B949E]">
-              {lang === 'bn' ? 'লগইন করা Gmail:' : 'Signed-in Gmail:'}{' '}
-              <span className="font-mono-tabular text-white">{userEmail}</span>
-            </p>
+            <p className="truncate font-mono-tabular text-[11px] text-[#8B949E]">{userEmail}</p>
           </div>
 
           {!blocking && onClose && (
@@ -248,15 +195,14 @@ export function UpgradePlanModal({
               type="button"
               onClick={onClose}
               aria-label="Close modal"
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#28303D] bg-[#141820] text-[#8B949E] hover:text-white"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#8B949E] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        {/* 3 Plan Options */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-3 gap-2.5">
           {SUBSCRIPTION_PLANS.map((plan) => {
             const active = selectedPlan.id === plan.id;
             return (
@@ -264,87 +210,58 @@ export function UpgradePlanModal({
                 key={plan.id}
                 type="button"
                 onClick={() => setSelectedPlan(plan)}
-                className={`rounded-xl border p-4 text-left transition-colors ${
+                className={`rounded-2xl border p-3 text-left transition-all ${
                   active
-                    ? 'border-[#FF5733] bg-[#FF5733]/10'
-                    : 'border-[#21262D] bg-[#141820] hover:border-[#364152]'
+                    ? 'border-[#FF5733] bg-[#FF5733]/12 shadow-[0_0_24px_rgba(255,87,51,0.14)]'
+                    : 'border-white/[0.08] bg-white/[0.03] hover:border-white/20'
                 }`}
               >
-                <div className="text-xs font-medium text-[#9DA7B3]">
+                <div className="text-[11px] font-medium text-[#9DA7B3] truncate">
                   {lang === 'bn' ? plan.labelBn : plan.labelEn}
                 </div>
-                <div className="mt-1 font-mono-tabular text-2xl font-bold text-white">
+                <div className="mt-1 font-mono-tabular text-xl font-bold text-white">
                   ৳{plan.priceBdt}
                 </div>
-                <div className="mt-1 text-[11px] text-[#8B949E]">
-                  {lang === 'bn' ? `${plan.days} দিন আনলিমিটেড ব্যবহার` : `${plan.days} days full access`}
+                <div className="mt-0.5 font-mono-tabular text-[10px] text-[#8B949E]">
+                  {lang === 'bn' ? `${plan.days} দিন` : `${plan.days}d`}
                 </div>
               </button>
             );
           })}
         </div>
 
-        {/* Compact Phone-Friendly WhatsApp Contact */}
-        <div className="rounded-xl border border-[#21262D] bg-[#141820] p-3.5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="space-y-0.5">
-              <div className="text-xs font-semibold text-white">
-                {lang === 'bn'
-                  ? `পেমেন্ট ও পারমিশন (WhatsApp: ${WHATSAPP_NUMBER_DISPLAY})`
-                  : `Activate via WhatsApp (${WHATSAPP_NUMBER_DISPLAY})`}
-              </div>
-              <p className="text-[11px] text-[#8B949E]">
-                {lang === 'bn'
-                  ? 'আপনার Gmail পাঠালে অ্যাডমিন প্যানেল থেকে প্ল্যান চালু করে দেওয়া হবে।'
-                  : 'Send your Gmail on WhatsApp to activate your plan.'}
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <a
+            href={buildWhatsAppPurchaseUrl(userEmail, selectedPlan)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#07090D] hover:bg-white/90 whitespace-nowrap"
+          >
+            <MessageCircle className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+            <span className="font-mono-tabular">WhatsApp · ৳{selectedPlan.priceBdt}</span>
+          </a>
 
-            <button
-              type="button"
-              onClick={handleCopyNumber}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#28303D] bg-[#0D1015] px-2.5 text-xs font-medium text-[#E6EDF3] hover:border-emerald-400"
-            >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-              <span className="font-mono-tabular">
-                {copied ? (lang === 'bn' ? 'কপি হয়েছে' : 'Copied') : WHATSAPP_NUMBER_DISPLAY}
-              </span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleCopyNumber}
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-xs font-medium text-white hover:border-white/25 whitespace-nowrap"
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <Copy className="h-3.5 w-3.5 text-[#8B949E]" />
+            )}
+            <span className="font-mono-tabular">{WHATSAPP_NUMBER_DISPLAY}</span>
+          </button>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <a
-              href={buildWhatsAppPurchaseUrl(userEmail, selectedPlan)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap"
-            >
-              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {lang === 'bn'
-                  ? `WhatsApp (৳${selectedPlan.priceBdt})`
-                  : `WhatsApp (৳${selectedPlan.priceBdt})`}
-              </span>
-            </a>
-
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#28303D] bg-[#0D1015] px-3 text-xs font-medium text-[#C9D1D9] hover:text-white whitespace-nowrap"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>{lang === 'bn' ? 'অ্যাকাউন্ট বদলান' : 'Switch Account'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 text-[11px] text-[#8B949E]">
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-          <span>
-            {lang === 'bn'
-              ? 'অ্যাডমিন প্যানেল থেকে আপনার Gmail অনুমোদন করার সাথে সাথে স্বয়ংক্রিয়ভাবে আনলক হয়ে যাবে।'
-              : 'Once the admin grants permission to your Gmail, access unlocks automatically.'}
-          </span>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-xs font-medium text-[#C9D1D9] hover:text-white whitespace-nowrap"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>{lang === 'bn' ? 'অ্যাকাউন্ট' : 'Switch'}</span>
+          </button>
         </div>
       </div>
     </div>

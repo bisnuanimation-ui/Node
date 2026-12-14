@@ -6,12 +6,21 @@ const androidManifestPath = path.resolve(root, 'android/app/src/main/AndroidMani
 const javaPackageDir = path.resolve(root, 'android/app/src/main/java/com/chromatypestudio/app');
 const mainActivityPath = path.resolve(javaPackageDir, 'MainActivity.java');
 const overlayServicePath = path.resolve(javaPackageDir, 'FloatingOverlayService.java');
+const downloadHelperPath = path.resolve(javaPackageDir, 'GalleryDownloadHelper.java');
+const jsBridgePath = path.resolve(javaPackageDir, 'ChromaTypeJsBridge.java');
 
 const updatedManifest = `<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission
@@ -23,6 +32,21 @@ const updatedManifest = `<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.lemon.lvoverseas" />
+        <package android:name="com.capcut.editor" />
+        <package android:name="com.camerasideas.instashot" />
+        <package android:name="com.frontrow.vlog" />
+        <package android:name="com.nexstreaming.app.kinemasterfree" />
+        <package android:name="com.alightcreative.motion" />
+        <package android:name="com.wondershare.filmorago" />
+        <package android:name="com.videoeditorpro.android" />
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -39,6 +63,7 @@ const updatedManifest = `<?xml version="1.0" encoding="utf-8"?>
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -53,7 +78,7 @@ const updatedManifest = `<?xml version="1.0" encoding="utf-8"?>
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Floating studio quick-launch button over video editing apps" />
+                android:value="Floating studio mini window over connected video editing apps" />
         </service>
 
         <provider
@@ -69,6 +94,517 @@ const updatedManifest = `<?xml version="1.0" encoding="utf-8"?>
 </manifest>
 `;
 
+const galleryDownloadHelperJava = `package com.chromatypestudio.app;
+
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.URLUtil;
+import android.webkit.WebView;
+import android.widget.Toast;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+public final class GalleryDownloadHelper {
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+    private GalleryDownloadHelper() {}
+
+    public static void showToast(final Context ctx, final String msg, final boolean longToast) {
+        MAIN_HANDLER.post(() -> Toast.makeText(
+            ctx.getApplicationContext(),
+            msg,
+            longToast ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT
+        ).show());
+    }
+
+    public static String sanitizeFilename(String filename, String mimeType) {
+        String ext = ".mp4";
+        if (mimeType != null) {
+            if (mimeType.contains("webm")) ext = ".webm";
+            else if (mimeType.contains("quicktime")) ext = ".mov";
+            else if (mimeType.contains("png")) ext = ".png";
+            else if (mimeType.contains("jpeg") || mimeType.contains("jpg")) ext = ".jpg";
+        }
+        if (filename == null || filename.trim().isEmpty()) {
+            return "chromatypestudio-" + System.currentTimeMillis() + ext;
+        }
+        String cleaned = filename.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (!cleaned.contains(".")) {
+            cleaned = cleaned + ext;
+        }
+        return cleaned;
+    }
+
+    public static boolean saveStreamToGallery(
+        Context ctx,
+        InputStream in,
+        String filename,
+        String mimeType
+    ) {
+        String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "video/mp4" : mimeType.trim();
+        String safeName = sanitizeFilename(filename, safeMime);
+        byte[] buffer = new byte[16384];
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = ctx.getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, safeMime);
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                Uri collection;
+                if (safeMime.startsWith("video/")) {
+                    values.put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_MOVIES + "/ChromaType"
+                    );
+                    collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                } else if (safeMime.startsWith("image/")) {
+                    values.put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/ChromaType"
+                    );
+                    collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                } else {
+                    values.put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS + "/ChromaType"
+                    );
+                    collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+                }
+
+                Uri itemUri = resolver.insert(collection, values);
+                if (itemUri == null) {
+                    showToast(ctx, "গ্যালারিতে ফাইল তৈরি করা যায়নি", false);
+                    return false;
+                }
+
+                try (OutputStream out = resolver.openOutputStream(itemUri)) {
+                    if (out == null) {
+                        resolver.delete(itemUri, null, null);
+                        return false;
+                    }
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    out.flush();
+                }
+
+                ContentValues doneValues = new ContentValues();
+                doneValues.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                resolver.update(itemUri, doneValues, null, null);
+            } else {
+                String baseDirType = safeMime.startsWith("image/")
+                    ? Environment.DIRECTORY_PICTURES
+                    : safeMime.startsWith("video/")
+                        ? Environment.DIRECTORY_MOVIES
+                        : Environment.DIRECTORY_DOWNLOADS;
+                File dir = new File(
+                    Environment.getExternalStoragePublicDirectory(baseDirType),
+                    "ChromaType"
+                );
+                if (!dir.exists()) {
+                    dir.mkdirs();
+                }
+                File outFile = new File(dir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        fos.write(buffer, 0, read);
+                    }
+                    fos.flush();
+                }
+                MediaScannerConnection.scanFile(
+                    ctx.getApplicationContext(),
+                    new String[] { outFile.getAbsolutePath() },
+                    new String[] { safeMime },
+                    null
+                );
+            }
+
+            showToast(ctx, "গ্যালারিতে সেভ হয়েছে: " + safeName, true);
+            return true;
+        } catch (Exception e) {
+            showToast(ctx, "সেভ করতে সমস্যা: " + e.getMessage(), false);
+            return false;
+        }
+    }
+
+    public static boolean saveBase64File(Context ctx, String base64Data, String filename, String mimeType) {
+        try {
+            String raw = base64Data == null ? "" : base64Data;
+            int commaIdx = raw.indexOf(',');
+            if (raw.startsWith("data:") && commaIdx >= 0) {
+                raw = raw.substring(commaIdx + 1);
+            }
+            byte[] bytes = Base64.decode(raw, Base64.DEFAULT);
+            try (ByteArrayInputStream bais = new ByteArrayInputStream(bytes)) {
+                return saveStreamToGallery(ctx, bais, filename, mimeType);
+            }
+        } catch (Exception e) {
+            showToast(ctx, "ফাইল ডিকোড করা যায়নি: " + e.getMessage(), false);
+            return false;
+        }
+    }
+
+    public static void downloadUrlAsync(
+        final Context ctx,
+        final String fileUrl,
+        final String filename,
+        final String mimeType
+    ) {
+        if (fileUrl == null || fileUrl.trim().isEmpty()) {
+            return;
+        }
+        final String trimmedUrl = fileUrl.trim();
+        if (trimmedUrl.startsWith("data:")) {
+            new Thread(() -> saveBase64File(ctx, trimmedUrl, filename, mimeType)).start();
+            return;
+        }
+        if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
+            return;
+        }
+
+        showToast(ctx, "ডাউনলোড শুরু হচ্ছে...", false);
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String currentUrl = trimmedUrl;
+                for (int redirects = 0; redirects < 4; redirects++) {
+                    URL url = new URL(currentUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(60000);
+                    conn.setInstanceFollowRedirects(false);
+                    String cookie = CookieManager.getInstance().getCookie(currentUrl);
+                    if (cookie != null && !cookie.isEmpty()) {
+                        conn.setRequestProperty("Cookie", cookie);
+                    }
+                    int code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == 307
+                        || code == 308) {
+                        String location = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (location == null) break;
+                        currentUrl = location;
+                        continue;
+                    }
+                    break;
+                }
+
+                if (conn == null || conn.getResponseCode() >= 400) {
+                    showToast(ctx, "সার্ভার থেকে ফাইল পাওয়া যায়নি", false);
+                    return;
+                }
+
+                String serverMime = conn.getContentType();
+                String resolvedMime = (mimeType != null && !mimeType.isEmpty())
+                    ? mimeType
+                    : (serverMime != null && !serverMime.isEmpty() ? serverMime.split(";")[0].trim() : "video/mp4");
+                try (InputStream in = conn.getInputStream()) {
+                    saveStreamToGallery(ctx, in, filename, resolvedMime);
+                }
+            } catch (Exception e) {
+                showToast(ctx, "ডাউনলোড ব্যর্থ: " + e.getMessage(), false);
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }).start();
+    }
+
+    public static void attachWebViewDownloadListener(final Context ctx, WebView webView) {
+        webView.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(
+                String url,
+                String userAgent,
+                String contentDisposition,
+                String mimetype,
+                long contentLength
+            ) {
+                String guessed = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                downloadUrlAsync(ctx, url, guessed, mimetype);
+            }
+        });
+    }
+}
+`;
+
+const chromaTypeJsBridgeJava = `package com.chromatypestudio.app;
+
+import android.app.Activity;
+import android.app.AppOpsManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Process;
+import android.provider.Settings;
+import android.webkit.JavascriptInterface;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class ChromaTypeJsBridge {
+    public static final String PREFS_NAME = "ChromaTypePrefs";
+    public static final String KEY_CONNECTED_APPS = "connected_apps_json";
+    public static final String KEY_ONLY_WHEN_CONNECTED = "overlay_only_when_connected";
+    public static final String KEY_OVERLAY_PAUSED = "overlay_paused";
+
+    private static final Set<String> KNOWN_VIDEO_EDITORS = new HashSet<>(Arrays.asList(
+        "com.lemon.lvoverseas",
+        "com.capcut.editor",
+        "com.camerasideas.instashot",
+        "com.frontrow.vlog",
+        "com.nexstreaming.app.kinemasterfree",
+        "com.alightcreative.motion",
+        "com.wondershare.filmorago",
+        "com.videoeditorpro.android",
+        "com.cyberlink.powerdirector.DRA140225_01",
+        "com.zhiliaoapp.musically",
+        "com.instagram.android"
+    ));
+
+    private final Context context;
+
+    public ChromaTypeJsBridge(Context context) {
+        this.context = context;
+    }
+
+    private void startNewTaskActivity(Intent intent) {
+        if (!(context instanceof Activity)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        context.startActivity(intent);
+    }
+
+    @JavascriptInterface
+    public boolean isNativeAndroid() {
+        return true;
+    }
+
+    @JavascriptInterface
+    public boolean hasOverlayPermission() {
+        return Settings.canDrawOverlays(context);
+    }
+
+    @JavascriptInterface
+    public void openOverlaySettings() {
+        Intent intent = new Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:" + context.getPackageName())
+        );
+        startNewTaskActivity(intent);
+    }
+
+    @JavascriptInterface
+    public boolean hasUsageStatsPermission() {
+        return checkUsageStatsPermission(context);
+    }
+
+    public static boolean checkUsageStatsPermission(Context ctx) {
+        try {
+            AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+            if (appOps == null) return false;
+            int mode;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                mode = appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    ctx.getPackageName()
+                );
+            } else {
+                mode = appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    Process.myUid(),
+                    ctx.getPackageName()
+                );
+            }
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public void openUsageStatsSettings() {
+        Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+        try {
+            intent.setData(Uri.parse("package:" + context.getPackageName()));
+        } catch (Exception ignored) {
+        }
+        startNewTaskActivity(intent);
+    }
+
+    @JavascriptInterface
+    public String getInstalledAppsJson() {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String connectedRaw = prefs.getString(KEY_CONNECTED_APPS, "[]");
+            Set<String> connectedSet = new HashSet<>();
+            JSONArray arr = new JSONArray(connectedRaw);
+            for (int i = 0; i < arr.length(); i++) {
+                connectedSet.add(arr.optString(i));
+            }
+
+            PackageManager pm = context.getPackageManager();
+            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> resolved = pm.queryIntentActivities(mainIntent, 0);
+
+            String selfPkg = context.getPackageName();
+            Set<String> seen = new HashSet<>();
+            List<JSONObject> items = new ArrayList<>();
+
+            for (ResolveInfo ri : resolved) {
+                if (ri.activityInfo == null) continue;
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(selfPkg) || seen.contains(pkg)) continue;
+                seen.add(pkg);
+
+                boolean isSystem = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                boolean isKnownEditor = KNOWN_VIDEO_EDITORS.contains(pkg);
+                if (isSystem && !isKnownEditor) continue;
+
+                CharSequence labelCs = ri.loadLabel(pm);
+                String appName = labelCs != null ? labelCs.toString() : pkg;
+
+                JSONObject obj = new JSONObject();
+                obj.put("packageName", pkg);
+                obj.put("appName", appName);
+                obj.put("isKnownEditor", isKnownEditor);
+                obj.put("isConnected", connectedSet.contains(pkg));
+                items.add(obj);
+            }
+
+            Collections.sort(items, (a, b) -> {
+                boolean ac = a.optBoolean("isConnected");
+                boolean bc = b.optBoolean("isConnected");
+                if (ac != bc) return ac ? -1 : 1;
+                boolean ak = a.optBoolean("isKnownEditor");
+                boolean bk = b.optBoolean("isKnownEditor");
+                if (ak != bk) return ak ? -1 : 1;
+                return a.optString("appName").compareToIgnoreCase(b.optString("appName"));
+            });
+
+            JSONArray out = new JSONArray();
+            for (JSONObject item : items) {
+                out.put(item);
+            }
+            return out.toString();
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    @JavascriptInterface
+    public String getOverlayConfigJson() {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            JSONObject obj = new JSONObject();
+            obj.put("connectedPackages", new JSONArray(prefs.getString(KEY_CONNECTED_APPS, "[]")));
+            obj.put("onlyWhenConnected", prefs.getBoolean(KEY_ONLY_WHEN_CONNECTED, false));
+            obj.put("paused", prefs.getBoolean(KEY_OVERLAY_PAUSED, false));
+            obj.put("hasOverlay", hasOverlayPermission());
+            obj.put("hasUsageStats", hasUsageStatsPermission());
+            return obj.toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    @JavascriptInterface
+    public void setConnectedAppsJson(String packagesJson, boolean onlyWhenConnected, boolean paused) {
+        try {
+            JSONArray parsed = new JSONArray(packagesJson == null ? "[]" : packagesJson);
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                .putString(KEY_CONNECTED_APPS, parsed.toString())
+                .putBoolean(KEY_ONLY_WHEN_CONNECTED, onlyWhenConnected)
+                .putBoolean(KEY_OVERLAY_PAUSED, paused)
+                .apply();
+
+            if (Settings.canDrawOverlays(context)) {
+                Intent refreshIntent = new Intent(context, FloatingOverlayService.class);
+                refreshIntent.setAction(FloatingOverlayService.ACTION_REFRESH_CONFIG);
+                context.startForegroundService(refreshIntent);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public void startFloatingService() {
+        if (!Settings.canDrawOverlays(context)) {
+            openOverlaySettings();
+            return;
+        }
+        Intent intent = new Intent(context, FloatingOverlayService.class);
+        intent.setAction(FloatingOverlayService.ACTION_REFRESH_CONFIG);
+        context.startForegroundService(intent);
+    }
+
+    @JavascriptInterface
+    public void openMiniWindowNow() {
+        if (!Settings.canDrawOverlays(context)) {
+            openOverlaySettings();
+            return;
+        }
+        Intent intent = new Intent(context, FloatingOverlayService.class);
+        intent.setAction(FloatingOverlayService.ACTION_OPEN_MINI);
+        context.startForegroundService(intent);
+    }
+
+    @JavascriptInterface
+    public void stopFloatingService() {
+        Intent intent = new Intent(context, FloatingOverlayService.class);
+        context.stopService(intent);
+    }
+
+    @JavascriptInterface
+    public boolean saveBase64File(String base64Data, String filename, String mimeType) {
+        return GalleryDownloadHelper.saveBase64File(context, base64Data, filename, mimeType);
+    }
+
+    @JavascriptInterface
+    public boolean downloadUrlToGallery(String fileUrl, String filename, String mimeType) {
+        GalleryDownloadHelper.downloadUrlAsync(context, fileUrl, filename, mimeType);
+        return true;
+    }
+}
+`;
+
 const floatingOverlayServiceJava = `package com.chromatypestudio.app;
 
 import android.app.Notification;
@@ -76,44 +612,190 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.json.JSONArray;
 
 public class FloatingOverlayService extends Service {
     private static final String CHANNEL_ID = "chromatypestudio_overlay_channel";
     private static final int NOTIFICATION_ID = 1001;
+    private static final String MINI_STUDIO_URL = "https://chromatype-studio-2.ai.studio/?mini=1";
+
+    public static final String ACTION_REFRESH_CONFIG = "com.chromatypestudio.app.ACTION_REFRESH_CONFIG";
+    public static final String ACTION_OPEN_MINI = "com.chromatypestudio.app.ACTION_OPEN_MINI";
 
     private WindowManager windowManager;
-    private View overlayView;
-    private WindowManager.LayoutParams params;
+    private View orbView;
+    private TextView orbTextView;
+    private GradientDrawable orbBackground;
+    private WindowManager.LayoutParams orbParams;
+
+    private LinearLayout miniWindowView;
+    private WebView miniWebView;
+    private TextView miniStatusLabel;
+    private WindowManager.LayoutParams miniParams;
+    private boolean miniExpanded = false;
+    private boolean miniLargerSize = false;
+
+    private final Handler monitorHandler = new Handler(Looper.getMainLooper());
+    private final Set<String> connectedPackages = new HashSet<>();
+    private boolean onlyWhenConnected = false;
+    private boolean paused = false;
+    private String lastForegroundPackage = "";
+    private boolean isConnectedAppActive = false;
+
+    private final Runnable monitorRunnable = new Runnable() {
+        @Override
+        public void run() {
+            pollForegroundApp();
+            monitorHandler.postDelayed(this, 1200);
+        }
+    };
 
     @Override
     public void onCreate() {
         super.onCreate();
         startAsForegroundService();
-        createFloatingOrb();
+        loadConfig();
+        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (Settings.canDrawOverlays(this)) {
+            createFloatingOrb();
+            updateOrbVisibilityAndStyle();
+        }
+        monitorHandler.postDelayed(monitorRunnable, 800);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (overlayView == null && Settings.canDrawOverlays(this)) {
+        loadConfig();
+        if (orbView == null && Settings.canDrawOverlays(this)) {
             createFloatingOrb();
         }
+        updateOrbVisibilityAndStyle();
+
+        if (intent != null && ACTION_OPEN_MINI.equals(intent.getAction())) {
+            openMiniWindow();
+        }
         return START_STICKY;
+    }
+
+    private void loadConfig() {
+        SharedPreferences prefs = getSharedPreferences(ChromaTypeJsBridge.PREFS_NAME, MODE_PRIVATE);
+        onlyWhenConnected = prefs.getBoolean(ChromaTypeJsBridge.KEY_ONLY_WHEN_CONNECTED, false);
+        paused = prefs.getBoolean(ChromaTypeJsBridge.KEY_OVERLAY_PAUSED, false);
+        connectedPackages.clear();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString(ChromaTypeJsBridge.KEY_CONNECTED_APPS, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String pkg = arr.optString(i, "").trim();
+                if (!pkg.isEmpty()) {
+                    connectedPackages.add(pkg);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void pollForegroundApp() {
+        if (!ChromaTypeJsBridge.checkUsageStatsPermission(this)) {
+            return;
+        }
+        try {
+            UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
+            if (usm == null) return;
+
+            long now = System.currentTimeMillis();
+            String detectedPkg = "";
+            UsageEvents events = usm.queryEvents(now - 6000, now);
+            UsageEvents.Event event = new UsageEvents.Event();
+            long latestTs = 0;
+            while (events != null && events.hasNextEvent()) {
+                events.getNextEvent(event);
+                int type = event.getEventType();
+                if (type == UsageEvents.Event.ACTIVITY_RESUMED || type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                    if (event.getTimeStamp() >= latestTs && event.getPackageName() != null) {
+                        latestTs = event.getTimeStamp();
+                        detectedPkg = event.getPackageName();
+                    }
+                }
+            }
+
+            if (detectedPkg.isEmpty()) {
+                List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 15000, now);
+                if (stats != null) {
+                    long recentTime = 0;
+                    for (UsageStats s : stats) {
+                        if (s.getLastTimeUsed() > recentTime) {
+                            recentTime = s.getLastTimeUsed();
+                            detectedPkg = s.getPackageName();
+                        }
+                    }
+                }
+            }
+
+            if (!detectedPkg.isEmpty()) {
+                lastForegroundPackage = detectedPkg;
+            }
+            isConnectedAppActive = !lastForegroundPackage.isEmpty() && connectedPackages.contains(lastForegroundPackage);
+            updateOrbVisibilityAndStyle();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void updateOrbVisibilityAndStyle() {
+        if (orbView == null || orbBackground == null) return;
+
+        boolean shouldHide = paused || miniExpanded;
+        if (!shouldHide && onlyWhenConnected && !connectedPackages.isEmpty()) {
+            boolean inSelf = getPackageName().equals(lastForegroundPackage);
+            if (!isConnectedAppActive && !inSelf) {
+                shouldHide = true;
+            }
+        }
+
+        orbView.setVisibility(shouldHide ? View.GONE : View.VISIBLE);
+
+        int strokeColor = isConnectedAppActive ? Color.parseColor("#00E5FF") : Color.parseColor("#FF5733");
+        orbBackground.setStroke(dp(2), strokeColor);
+        if (orbTextView != null) {
+            orbTextView.setTextColor(isConnectedAppActive ? Color.parseColor("#00E5FF") : Color.WHITE);
+        }
+        if (miniStatusLabel != null) {
+            miniStatusLabel.setText(isConnectedAppActive ? "Connected" : "Mini");
+            miniStatusLabel.setTextColor(
+                isConnectedAppActive ? Color.parseColor("#34D399") : Color.parseColor("#9DA7B3")
+            );
+        }
     }
 
     private void startAsForegroundService() {
@@ -124,13 +806,13 @@ public class FloatingOverlayService extends Service {
                 "ChromaType Floating Studio",
                 NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Quick-launch button for ChromaType Studio");
+            channel.setDescription("Floating mini-window over connected apps");
             manager.createNotificationChannel(channel);
         }
 
-        Intent openIntent = new Intent(this, MainActivity.class);
-        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pendingIntent = PendingIntent.getActivity(
+        Intent openIntent = new Intent(this, FloatingOverlayService.class);
+        openIntent.setAction(ACTION_OPEN_MINI);
+        PendingIntent pendingIntent = PendingIntent.getService(
             this,
             0,
             openIntent,
@@ -138,8 +820,8 @@ public class FloatingOverlayService extends Service {
         );
 
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("ChromaType Studio")
-            .setContentText("ভাসমান বাটন চালু আছে — ট্যাপ করে স্টুডিও খুলুন")
+            .setContentTitle("ChromaType Mini Studio")
+            .setContentText("ভাসমান মিনি-উইন্ডো চালু আছে — ট্যাপ করুন")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -167,39 +849,35 @@ public class FloatingOverlayService extends Service {
     }
 
     private void createFloatingOrb() {
-        if (!Settings.canDrawOverlays(this)) {
-            return;
-        }
-        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-        if (windowManager == null) {
+        if (!Settings.canDrawOverlays(this) || windowManager == null || orbView != null) {
             return;
         }
 
         TextView orb = new TextView(this);
         orb.setText("CT");
         orb.setTextColor(Color.WHITE);
-        orb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        orb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         orb.setTypeface(Typeface.DEFAULT_BOLD);
         orb.setGravity(Gravity.CENTER);
 
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.parseColor("#0D1015"));
-        bg.setStroke(dp(2), Color.parseColor("#FF5733"));
-        orb.setBackground(bg);
-        orb.setElevation(dp(8));
+        orbBackground = new GradientDrawable();
+        orbBackground.setShape(GradientDrawable.OVAL);
+        orbBackground.setColor(Color.parseColor("#EE0B0E14"));
+        orbBackground.setStroke(dp(2), Color.parseColor("#FF5733"));
+        orb.setBackground(orbBackground);
+        orb.setElevation(dp(10));
 
         int size = dp(48);
-        params = new WindowManager.LayoutParams(
+        orbParams = new WindowManager.LayoutParams(
             size,
             size,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         );
-        params.gravity = Gravity.TOP | Gravity.START;
-        params.x = dp(18);
-        params.y = dp(180);
+        orbParams.gravity = Gravity.TOP | Gravity.START;
+        orbParams.x = dp(16);
+        orbParams.y = dp(180);
 
         orb.setOnTouchListener(new View.OnTouchListener() {
             private int initialX;
@@ -212,8 +890,8 @@ public class FloatingOverlayService extends Service {
             public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_DOWN:
-                        initialX = params.x;
-                        initialY = params.y;
+                        initialX = orbParams.x;
+                        initialY = orbParams.y;
                         initialTouchX = event.getRawX();
                         initialTouchY = event.getRawY();
                         moved = false;
@@ -224,21 +902,15 @@ public class FloatingOverlayService extends Service {
                         if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
                             moved = true;
                         }
-                        params.x = initialX + dx;
-                        params.y = initialY + dy;
-                        if (windowManager != null && overlayView != null) {
-                            windowManager.updateViewLayout(overlayView, params);
+                        orbParams.x = initialX + dx;
+                        orbParams.y = initialY + dy;
+                        if (windowManager != null && orbView != null) {
+                            windowManager.updateViewLayout(orbView, orbParams);
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (!moved) {
-                            Intent launchIntent = new Intent(FloatingOverlayService.this, MainActivity.class);
-                            launchIntent.addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK |
-                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT |
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            );
-                            startActivity(launchIntent);
+                            openMiniWindow();
                         }
                         return true;
                     default:
@@ -247,19 +919,217 @@ public class FloatingOverlayService extends Service {
             }
         });
 
-        overlayView = orb;
-        windowManager.addView(overlayView, params);
+        orbTextView = orb;
+        orbView = orb;
+        windowManager.addView(orbView, orbParams);
+    }
+
+    private void openMiniWindow() {
+        if (!Settings.canDrawOverlays(this) || windowManager == null) {
+            return;
+        }
+        if (miniWindowView == null) {
+            createMiniWindow();
+        }
+        miniExpanded = true;
+        miniWindowView.setVisibility(View.VISIBLE);
+        updateOrbVisibilityAndStyle();
+    }
+
+    private void minimizeMiniWindow() {
+        miniExpanded = false;
+        if (miniWindowView != null) {
+            miniWindowView.setVisibility(View.GONE);
+        }
+        updateOrbVisibilityAndStyle();
+    }
+
+    private void createMiniWindow() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int widthPx = Math.min(dp(316), Math.round(dm.widthPixels * 0.88f));
+        int heightPx = Math.min(dp(450), Math.round(dm.heightPixels * 0.66f));
+
+        miniWindowView = new LinearLayout(this);
+        miniWindowView.setOrientation(LinearLayout.VERTICAL);
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(dp(18));
+        cardBg.setColor(Color.parseColor("#F50B0E14"));
+        cardBg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+        miniWindowView.setBackground(cardBg);
+        miniWindowView.setElevation(dp(14));
+        miniWindowView.setClipToOutline(true);
+
+        // Draggable Top Handle Bar
+        LinearLayout headerBar = new LinearLayout(this);
+        headerBar.setOrientation(LinearLayout.HORIZONTAL);
+        headerBar.setGravity(Gravity.CENTER_VERTICAL);
+        headerBar.setPadding(dp(12), dp(6), dp(8), dp(6));
+        headerBar.setBackgroundColor(Color.parseColor("#FF141822"));
+        LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(40)
+        );
+
+        TextView titleView = new TextView(this);
+        titleView.setText("ChromaType");
+        titleView.setTextColor(Color.WHITE);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        headerBar.addView(titleView);
+
+        miniStatusLabel = new TextView(this);
+        miniStatusLabel.setText(isConnectedAppActive ? "Connected" : "Mini");
+        miniStatusLabel.setTextColor(
+            isConnectedAppActive ? Color.parseColor("#34D399") : Color.parseColor("#9DA7B3")
+        );
+        miniStatusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        miniStatusLabel.setPadding(dp(6), 0, 0, 0);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+            0,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            1f
+        );
+        headerBar.addView(miniStatusLabel, statusLp);
+
+        TextView resizeBtn = createHeaderIconBtn("⤢", Color.parseColor("#CBD5E1"));
+        resizeBtn.setOnClickListener(v -> toggleMiniSize());
+        headerBar.addView(resizeBtn);
+
+        TextView fullBtn = createHeaderIconBtn("↗", Color.parseColor("#FF5733"));
+        fullBtn.setOnClickListener(v -> {
+            minimizeMiniWindow();
+            Intent launchIntent = new Intent(FloatingOverlayService.this, MainActivity.class);
+            launchIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK |
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT |
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            );
+            startActivity(launchIntent);
+        });
+        headerBar.addView(fullBtn);
+
+        TextView minBtn = createHeaderIconBtn("—", Color.WHITE);
+        minBtn.setOnClickListener(v -> minimizeMiniWindow());
+        headerBar.addView(minBtn);
+
+        miniWindowView.addView(headerBar, headerLp);
+
+        miniWebView = new WebView(this);
+        WebSettings ws = miniWebView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setJavaScriptCanOpenWindowsAutomatically(true);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(miniWebView, true);
+
+        miniWebView.addJavascriptInterface(new ChromaTypeJsBridge(this), "AndroidNativeBridge");
+        GalleryDownloadHelper.attachWebViewDownloadListener(this, miniWebView);
+        miniWebView.setWebViewClient(new WebViewClient());
+        miniWebView.setBackgroundColor(Color.parseColor("#0B0E14"));
+        miniWebView.loadUrl(MINI_STUDIO_URL);
+
+        LinearLayout.LayoutParams webLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        );
+        miniWindowView.addView(miniWebView, webLp);
+
+        miniParams = new WindowManager.LayoutParams(
+            widthPx,
+            heightPx,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL |
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        );
+        miniParams.gravity = Gravity.TOP | Gravity.START;
+        miniParams.x = Math.max(dp(12), (dm.widthPixels - widthPx) / 2);
+        miniParams.y = dp(90);
+        miniParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+
+        headerBar.setOnTouchListener(new View.OnTouchListener() {
+            private int initX;
+            private int initY;
+            private float initTouchX;
+            private float initTouchY;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        initX = miniParams.x;
+                        initY = miniParams.y;
+                        initTouchX = event.getRawX();
+                        initTouchY = event.getRawY();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        miniParams.x = initX + Math.round(event.getRawX() - initTouchX);
+                        miniParams.y = initY + Math.round(event.getRawY() - initTouchY);
+                        if (windowManager != null && miniWindowView != null) {
+                            windowManager.updateViewLayout(miniWindowView, miniParams);
+                        }
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+
+        miniWindowView.setVisibility(View.GONE);
+        windowManager.addView(miniWindowView, miniParams);
+    }
+
+    private void toggleMiniSize() {
+        if (windowManager == null || miniWindowView == null || miniParams == null) return;
+        miniLargerSize = !miniLargerSize;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (miniLargerSize) {
+            miniParams.width = Math.min(dp(356), Math.round(dm.widthPixels * 0.94f));
+            miniParams.height = Math.min(dp(560), Math.round(dm.heightPixels * 0.78f));
+        } else {
+            miniParams.width = Math.min(dp(316), Math.round(dm.widthPixels * 0.88f));
+            miniParams.height = Math.min(dp(450), Math.round(dm.heightPixels * 0.66f));
+        }
+        windowManager.updateViewLayout(miniWindowView, miniParams);
+    }
+
+    private TextView createHeaderIconBtn(String text, int color) {
+        TextView btn = new TextView(this);
+        btn.setText(text);
+        btn.setTextColor(color);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        lp.leftMargin = dp(4);
+        btn.setLayoutParams(lp);
+        return btn;
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
-        if (windowManager != null && overlayView != null) {
+        monitorHandler.removeCallbacks(monitorRunnable);
+        if (windowManager != null && orbView != null) {
             try {
-                windowManager.removeView(overlayView);
+                windowManager.removeView(orbView);
             } catch (Exception ignored) {
             }
-            overlayView = null;
+            orbView = null;
+        }
+        if (windowManager != null && miniWindowView != null) {
+            try {
+                if (miniWebView != null) {
+                    miniWebView.destroy();
+                }
+                windowManager.removeView(miniWindowView);
+            } catch (Exception ignored) {
+            }
+            miniWindowView = null;
         }
     }
 
@@ -275,36 +1145,25 @@ const mainActivityJava = `package com.chromatypestudio.app;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.app.Dialog;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Message;
-import android.provider.MediaStore;
 import android.provider.Settings;
-import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
-import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -335,7 +1194,8 @@ public class MainActivity extends BridgeActivity {
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(mainWebView, true);
 
-        mainWebView.addJavascriptInterface(new AndroidNativeBridge(), "AndroidNativeBridge");
+        mainWebView.addJavascriptInterface(new ChromaTypeJsBridge(this), "AndroidNativeBridge");
+        GalleryDownloadHelper.attachWebViewDownloadListener(this, mainWebView);
 
         mainWebView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
             @Override
@@ -463,7 +1323,7 @@ public class MainActivity extends BridgeActivity {
             webView.setVisibility(View.INVISIBLE);
             showPermissionDialog(
                 "ভাসমান (Overlay) পারমিশন",
-                "CapCut বা অন্য ভিডিও এডিটরের উপরে ছোট ভাসমান বাটন চালু রাখতে 'Display over other apps' পারমিশন অন করুন।",
+                "CapCut বা অন্য ভিডিও এডিটরের উপরে ছোট মিনি-উইন্ডো চালু রাখতে 'Display over other apps' পারমিশন অন করুন।",
                 "সেটিংস খুলুন",
                 () -> {
                     Intent intent = new Intent(
@@ -535,102 +1395,13 @@ public class MainActivity extends BridgeActivity {
             ensurePermissionsBeforeOpening();
         }
     }
-
-    public class AndroidNativeBridge {
-        @JavascriptInterface
-        public boolean hasOverlayPermission() {
-            return Settings.canDrawOverlays(MainActivity.this);
-        }
-
-        @JavascriptInterface
-        public void openOverlaySettings() {
-            Intent intent = new Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:" + getPackageName())
-            );
-            startActivity(intent);
-        }
-
-        @JavascriptInterface
-        public boolean saveBase64File(String base64Data, String filename, String mimeType) {
-            try {
-                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
-                String safeName = (filename == null || filename.isEmpty())
-                    ? "chromatypestudio-" + System.currentTimeMillis() + ".mp4"
-                    : filename.replaceAll("[^a-zA-Z0-9._-]", "_");
-                String safeMime = (mimeType == null || mimeType.isEmpty()) ? "video/mp4" : mimeType;
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ContentResolver resolver = getContentResolver();
-                    ContentValues values = new ContentValues();
-                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
-                    values.put(MediaStore.MediaColumns.MIME_TYPE, safeMime);
-                    Uri collection;
-                    if (safeMime.startsWith("video/")) {
-                        values.put(
-                            MediaStore.MediaColumns.RELATIVE_PATH,
-                            Environment.DIRECTORY_MOVIES + "/ChromaType"
-                        );
-                        collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-                    } else {
-                        values.put(
-                            MediaStore.MediaColumns.RELATIVE_PATH,
-                            Environment.DIRECTORY_DOWNLOADS + "/ChromaType"
-                        );
-                        collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
-                    }
-
-                    Uri itemUri = resolver.insert(collection, values);
-                    if (itemUri == null) {
-                        return false;
-                    }
-                    try (OutputStream out = resolver.openOutputStream(itemUri)) {
-                        if (out == null) return false;
-                        out.write(bytes);
-                        out.flush();
-                    }
-                } else {
-                    File dir = new File(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                        "ChromaType"
-                    );
-                    if (!dir.exists()) {
-                        dir.mkdirs();
-                    }
-                    File outFile = new File(dir, safeName);
-                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                        fos.write(bytes);
-                        fos.flush();
-                    }
-                    MediaScannerConnection.scanFile(
-                        MainActivity.this,
-                        new String[] { outFile.getAbsolutePath() },
-                        new String[] { safeMime },
-                        null
-                    );
-                }
-
-                runOnUiThread(() -> Toast.makeText(
-                    MainActivity.this,
-                    "গ্যালারি ও CapCut-এর জন্য সেভ হয়েছে: " + safeName,
-                    Toast.LENGTH_LONG
-                ).show());
-                return true;
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(
-                    MainActivity.this,
-                    "ফাইল সেভ করা যায়নি: " + e.getMessage(),
-                    Toast.LENGTH_SHORT
-                ).show());
-                return false;
-            }
-        }
-    }
 }
 `;
 
 fs.mkdirSync(javaPackageDir, { recursive: true });
 fs.writeFileSync(androidManifestPath, updatedManifest, 'utf8');
+fs.writeFileSync(downloadHelperPath, galleryDownloadHelperJava, 'utf8');
+fs.writeFileSync(jsBridgePath, chromaTypeJsBridgeJava, 'utf8');
 fs.writeFileSync(overlayServicePath, floatingOverlayServiceJava, 'utf8');
 fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
-console.log('Patched AndroidManifest.xml, FloatingOverlayService.java, and MainActivity.java successfully.');
+console.log('Patched AndroidManifest, GalleryDownloadHelper, ChromaTypeJsBridge, FloatingOverlayService, and MainActivity successfully.');

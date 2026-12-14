@@ -41,33 +41,33 @@ export function VideoGalleryCard({
     return () => URL.revokeObjectURL(url);
   }, [item.blob, item.format]);
 
-  const handleDownloadClick = () => {
+  const handleDownloadClick = async () => {
+    const ok = await downloadVideoSafely(item.blob, filename);
     setStatusNote(
-      lang === 'bn'
-        ? `ডাউনলোড শুরু (${filename}) — Downloads ফোল্ডার দেখুন`
-        : `Download started (${filename}) — check Downloads`,
+      ok
+        ? lang === 'bn'
+          ? 'গ্যালারিতে সেভ হয়েছে'
+          : 'Saved to Gallery'
+        : lang === 'bn'
+          ? 'ডাউনলোড ব্যর্থ'
+          : 'Download failed',
     );
-    setTimeout(() => setStatusNote(null), 3500);
+    setTimeout(() => setStatusNote(null), 3000);
   };
 
   const handleShareClick = async () => {
     const status = await shareVideoFileToApps(item.blob, filename, item.title);
     if (status === 'shared') {
-      setStatusNote(lang === 'bn' ? 'CapCut / শেয়ার মেনুতে পাঠানো হয়েছে!' : 'Sent to Share / CapCut!');
+      setStatusNote(lang === 'bn' ? 'শেয়ার হয়েছে' : 'Shared');
     } else if (status === 'unsupported') {
-      await downloadVideoSafely(item.blob, filename);
-      setStatusNote(
-        lang === 'bn'
-          ? `ডাউনলোড শুরু (${filename}) — Downloads ফোল্ডার দেখুন`
-          : `Download started (${filename}) — check Downloads`,
-      );
+      await handleDownloadClick();
     }
     setTimeout(() => setStatusNote(null), 3000);
   };
 
   return (
-    <div className="flex flex-col justify-between rounded-xl border border-[#21262D] bg-[#141820] overflow-hidden">
-      <div className="relative aspect-video bg-[#090B0E] flex items-center justify-center">
+    <div className="glass-card flex flex-col justify-between rounded-2xl overflow-hidden">
+      <div className="relative aspect-video bg-[#05070A] flex items-center justify-center">
         {videoUrl ? (
           <video
             src={videoUrl}
@@ -75,51 +75,34 @@ export function VideoGalleryCard({
             loop
             playsInline
             muted
-            className="max-h-[260px] w-full object-contain"
+            className="max-h-[220px] w-full object-contain"
           />
         ) : null}
       </div>
 
-      <div className="p-4 space-y-3">
-        <div>
+      <div className="p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
           <h3 className="font-display text-sm font-semibold text-white truncate">{item.title}</h3>
-          <div className="mt-1 flex flex-wrap items-center gap-2 font-mono-tabular text-xs text-[#8B949E]">
-            <span>{item.format.toUpperCase()}</span>
-            {item.width > 0 && item.height > 0 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {item.width}×{item.height}
-                </span>
-              </>
-            )}
-            <span aria-hidden="true">·</span>
-            <span>{formatFileSize(item.sizeBytes)}</span>
-          </div>
+          <span className="font-mono-tabular text-[11px] text-[#8B949E] shrink-0">
+            {item.format.toUpperCase()} · {formatFileSize(item.sizeBytes)}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 pt-1">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => {
-              handleDownloadClick();
-              void downloadVideoSafely(item.blob, filename);
-            }}
-            className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#FF5733] px-3 py-2 text-xs font-semibold text-white hover:bg-[#E84926] transition-colors"
+            onClick={() => void handleDownloadClick()}
+            className="flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#FF5733] px-3 text-xs font-semibold text-white hover:bg-[#E84926] transition-colors"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>
-              {lang === 'bn'
-                ? `ডাউনলোড (.${item.format.toUpperCase()})`
-                : `Download (.${item.format.toUpperCase()})`}
-            </span>
+            <span>{lang === 'bn' ? 'ডাউনলোড' : 'Download'}</span>
           </button>
 
           <button
             type="button"
             onClick={handleShareClick}
-            aria-label={lang === 'bn' ? 'ক্যাপকাটে পাঠান' : 'Share to CapCut'}
-            className="flex min-h-[42px] items-center justify-center gap-1 rounded-lg border border-[#28303D] bg-[#191E28] px-3 py-2 text-xs font-medium text-[#E6EDF3] hover:border-emerald-400/50 hover:text-emerald-300"
+            aria-label={lang === 'bn' ? 'শেয়ার' : 'Share'}
+            className="flex min-h-[38px] items-center justify-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-xs font-medium text-white hover:border-white/25"
           >
             <Share2 className="h-3.5 w-3.5" />
             <span>{lang === 'bn' ? 'শেয়ার' : 'Share'}</span>
@@ -129,15 +112,15 @@ export function VideoGalleryCard({
             <button
               type="button"
               onClick={() => onDelete(item.id)}
-              aria-label={lang === 'bn' ? 'ভিডিও মুছুন' : 'Delete video'}
-              className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-lg border border-[#28303D] bg-[#191E28] text-[#8B949E] hover:border-red-500/40 hover:text-red-400"
+              aria-label={lang === 'bn' ? 'মুছুন' : 'Delete'}
+              className="flex h-[38px] w-[38px] items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#8B949E] hover:border-red-500/40 hover:text-red-400"
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
 
-        {statusNote && <p className="text-xs text-emerald-400">{statusNote}</p>}
+        {statusNote && <p className="text-[11px] text-emerald-400">{statusNote}</p>}
       </div>
     </div>
   );
@@ -145,67 +128,35 @@ export function VideoGalleryCard({
 
 export function GalleryView({ lang, items, onDelete, onGoToEffects }: GalleryViewProps) {
   return (
-    <div className="mx-auto max-w-[1240px] space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#21262D] pb-5">
-        <div className="space-y-1">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            {lang === 'bn' ? 'ভিডিও গ্যালারি' : 'Video Gallery'}
-          </h1>
-          <p className="text-sm text-[#8B949E]">
-            {lang === 'bn'
-              ? 'শুধুমাত্র আপনার আপলোড ও রেন্ডার করা ভিডিওগুলো এখানে দেখা যাচ্ছে।'
-              : 'Showing only your uploaded and rendered videos.'}
-          </p>
-        </div>
+    <div className="mx-auto max-w-[1240px] space-y-5">
+      <div className="flex items-center justify-between">
+        <h1 className="font-display text-lg sm:text-xl font-bold text-white">
+          {lang === 'bn' ? 'ভিডিও গ্যালারি' : 'Video Gallery'}
+        </h1>
       </div>
 
       {items.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-[#21262D] bg-[#141820] px-6 py-16 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#28303D] bg-[#191E28] text-[#8B949E]">
-            <Film className="h-6 w-6" />
+        <div className="glass-card flex flex-col items-center justify-center rounded-3xl px-6 py-14 text-center space-y-4">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-[#8B949E]">
+            <Film className="h-5 w-5" />
           </div>
-          <h2 className="mt-4 font-display text-lg font-semibold text-white">
-            {lang === 'bn' ? 'এখনো কোনো ভিডিও নেই' : 'No videos uploaded or rendered yet'}
+          <h2 className="font-display text-base font-semibold text-white">
+            {lang === 'bn' ? 'এখনো কোনো ভিডিও নেই' : 'No Videos Yet'}
           </h2>
-          <p className="mt-1.5 max-w-md text-sm text-[#8B949E]">
-            {lang === 'bn'
-              ? 'যেকোনো ইফেক্টে ক্লিক করে ভিডিও তৈরি করুন অথবা অ্যাডমিন প্যানেল থেকে ভিডিও আপলোড করুন।'
-              : 'Click any uploaded effect to customize and render a video, or upload a video from the Admin Panel.'}
-          </p>
           <button
             type="button"
             onClick={onGoToEffects}
-            className="mt-6 min-h-[44px] rounded-lg bg-[#FF5733] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#E84926]"
+            className="min-h-[42px] rounded-full bg-white px-5 text-xs font-semibold text-[#07090D] hover:bg-white/90"
           >
-            {lang === 'bn' ? 'ইফেক্টস দেখুন' : 'Browse Effects'}
+            {lang === 'bn' ? 'টেমপ্লেট দেখুন' : 'Browse Studio'}
           </button>
         </div>
       ) : (
-        <>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {items.map((item) => (
-              <VideoGalleryCard key={item.id} item={item} lang={lang} onDelete={onDelete} />
-            ))}
-          </div>
-
-          <div className="rounded-xl border border-[#21262D] bg-[#141820] p-4 text-xs text-[#C9D1D9] space-y-1">
-            <div className="font-semibold text-white">
-              {lang === 'bn'
-                ? 'CapCut / ভিডিও এডিটরে ইমপোর্ট করার নিয়ম:'
-                : 'How to import into CapCut / video editors:'}
-            </div>
-            <p>
-              {lang === 'bn'
-                ? '১. ডাউনলোড (.MP4) বাটনে চাপলে ভিডিওটি .mp4 ফরম্যাটে Downloads ফোল্ডারে সেভ হবে (অথবা "শেয়ার" বাটন দিয়ে সরাসরি CapCut-এ পাঠান)।'
-                : '1. Tap Download (.MP4) to save a real .mp4 file to Downloads (or tap Share to send straight into CapCut).'}
-            </p>
-            <p>
-              {lang === 'bn'
-                ? '২. CapCut > New Project > Overlay > Add Overlay থেকে ভিডিওটি নিন। গ্রিন স্ক্রিন হলে Cutout > Chroma Key দিয়ে সবুজ রঙ সরিয়ে দিন।'
-                : '2. In CapCut: New Project > Overlay > Add Overlay > select the .mp4 clip. For Green Screen, use Cutout > Chroma Key.'}
-            </p>
-          </div>
-        </>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {items.map((item) => (
+            <VideoGalleryCard key={item.id} item={item} lang={lang} onDelete={onDelete} />
+          ))}
+        </div>
       )}
     </div>
   );

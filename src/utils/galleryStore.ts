@@ -4,6 +4,27 @@ const DB_NAME = 'chromatypestudio_gallery_db';
 const STORE_NAME = 'exports';
 const DB_VERSION = 1;
 
+export interface AndroidNativeBridgeApi {
+  isNativeAndroid?: () => boolean;
+  hasOverlayPermission?: () => boolean;
+  openOverlaySettings?: () => void;
+  hasUsageStatsPermission?: () => boolean;
+  openUsageStatsSettings?: () => void;
+  getInstalledAppsJson?: () => string;
+  getOverlayConfigJson?: () => string;
+  setConnectedAppsJson?: (packagesJson: string, onlyWhenConnected: boolean, paused: boolean) => void;
+  startFloatingService?: () => void;
+  openMiniWindowNow?: () => void;
+  stopFloatingService?: () => void;
+  saveBase64File?: (base64Data: string, filename: string, mimeType: string) => boolean;
+  downloadUrlToGallery?: (fileUrl: string, filename: string, mimeType: string) => boolean;
+}
+
+export function getAndroidNativeBridge(): AndroidNativeBridgeApi | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { AndroidNativeBridge?: AndroidNativeBridgeApi }).AndroidNativeBridge;
+}
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -57,38 +78,60 @@ export function getVideoMimeType(filename: string, fallbackType?: string): strin
   if (lower.endsWith('.webm')) return 'video/webm';
   if (lower.endsWith('.mov')) return 'video/quicktime';
   if (lower.endsWith('.mp4')) return 'video/mp4';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   return fallbackType || 'video/mp4';
 }
 
-export function triggerFileDownload(
-  blob: Blob,
-  filename: string,
-): void {
-  const mimeType = getVideoMimeType(filename, blob.type);
-  const typedBlob = blob.type === mimeType ? blob : new Blob([blob], { type: mimeType });
-
-  const nativeBridge =
-    typeof window !== 'undefined'
-      ? (
-          window as unknown as {
-            AndroidNativeBridge?: {
-              saveBase64File?: (base64Data: string, filename: string, mimeType: string) => boolean;
-            };
-          }
-        ).AndroidNativeBridge
-      : undefined;
-
-  if (nativeBridge && typeof nativeBridge.saveBase64File === 'function') {
+function readBlobAsBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {
       if (typeof reader.result === 'string') {
         const commaIdx = reader.result.indexOf(',');
-        const base64 = commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : reader.result;
-        nativeBridge.saveBase64File?.(base64, filename, mimeType);
+        resolve(commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : reader.result);
+      } else {
+        reject(new Error('Failed to read file bytes'));
       }
     };
-    reader.readAsDataURL(typedBlob);
-    return;
+    reader.onerror = () => reject(reader.error || new Error('FileReader error'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function triggerFileDownload(blob: Blob, filename: string): Promise<boolean> {
+  const mimeType = getVideoMimeType(filename, blob.type);
+  const typedBlob = blob.type === mimeType ? blob : new Blob([blob], { type: mimeType });
+  const nativeBridge = getAndroidNativeBridge();
+
+  if (nativeBridge) {
+    // Prefer server-cached streaming URL download for reliable large-file MediaStore writes in Android APK
+    if (typeof nativeBridge.downloadUrlToGallery === 'function') {
+      try {
+        const cacheRes = await fetch(
+          `/api/cache-download?filename=${encodeURIComponent(filename)}`,
+          {
+            method: 'POST',
+            body: typedBlob,
+          },
+        );
+        if (cacheRes.ok) {
+          const payload = (await cacheRes.json()) as { downloadUrl?: string };
+          if (payload.downloadUrl) {
+            const absUrl = `${window.location.origin}${payload.downloadUrl}`;
+            nativeBridge.downloadUrlToGallery(absUrl, filename, mimeType);
+            return true;
+          }
+        }
+      } catch {
+        // Fall through to base64 bridge when offline
+      }
+    }
+
+    if (typeof nativeBridge.saveBase64File === 'function') {
+      const base64 = await readBlobAsBase64(typedBlob);
+      return Boolean(nativeBridge.saveBase64File(base64, filename, mimeType));
+    }
   }
 
   const url = URL.createObjectURL(typedBlob);
@@ -101,13 +144,30 @@ export function triggerFileDownload(
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
 }
 
-export async function downloadVideoSafely(
-  blob: Blob,
-  filename: string,
-): Promise<void> {
-  triggerFileDownload(blob, filename);
+export async function downloadVideoSafely(blob: Blob, filename: string): Promise<boolean> {
+  return triggerFileDownload(blob, filename);
+}
+
+export async function downloadDataUrlSafely(dataUrl: string, filename: string): Promise<boolean> {
+  const nativeBridge = getAndroidNativeBridge();
+  const mimeType = getVideoMimeType(filename, 'image/jpeg');
+
+  if (nativeBridge && typeof nativeBridge.saveBase64File === 'function') {
+    if (dataUrl.startsWith('data:')) {
+      return Boolean(nativeBridge.saveBase64File(dataUrl, filename, mimeType));
+    }
+    if (typeof nativeBridge.downloadUrlToGallery === 'function') {
+      nativeBridge.downloadUrlToGallery(dataUrl, filename, mimeType);
+      return true;
+    }
+  }
+
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  return triggerFileDownload(blob, filename);
 }
 
 export async function shareVideoFileToApps(
@@ -141,7 +201,7 @@ export async function shareOrSaveToDeviceGallery(
   blob: Blob,
   filename: string,
 ): Promise<'shared' | 'downloaded'> {
-  triggerFileDownload(blob, filename);
+  await triggerFileDownload(blob, filename);
   return 'downloaded';
 }
 
