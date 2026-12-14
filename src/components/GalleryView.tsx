@@ -99,37 +99,21 @@ export function VideoGalleryCard({
         </div>
 
         <div className="flex items-center gap-2 pt-1">
-          {videoUrl ? (
-            <a
-              href={videoUrl}
-              download={filename}
-              onClick={handleDownloadClick}
-              className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#FF5733] px-3 py-2 text-xs font-semibold text-white hover:bg-[#E84926] transition-colors"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>
-                {lang === 'bn'
-                  ? `ডাউনলোড (.${item.format.toUpperCase()})`
-                  : `Download (.${item.format.toUpperCase()})`}
-              </span>
-            </a>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                void downloadVideoSafely(item.blob, filename);
-                handleDownloadClick();
-              }}
-              className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#FF5733] px-3 py-2 text-xs font-semibold text-white hover:bg-[#E84926] transition-colors"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>
-                {lang === 'bn'
-                  ? `ডাউনলোড (.${item.format.toUpperCase()})`
-                  : `Download (.${item.format.toUpperCase()})`}
-              </span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              handleDownloadClick();
+              void downloadVideoSafely(item.blob, filename);
+            }}
+            className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#FF5733] px-3 py-2 text-xs font-semibold text-white hover:bg-[#E84926] transition-colors"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>
+              {lang === 'bn'
+                ? `ডাউনলোড (.${item.format.toUpperCase()})`
+                : `Download (.${item.format.toUpperCase()})`}
+            </span>
+          </button>
 
           <button
             type="button"

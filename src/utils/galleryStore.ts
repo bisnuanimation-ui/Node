@@ -66,6 +66,31 @@ export function triggerFileDownload(
 ): void {
   const mimeType = getVideoMimeType(filename, blob.type);
   const typedBlob = blob.type === mimeType ? blob : new Blob([blob], { type: mimeType });
+
+  const nativeBridge =
+    typeof window !== 'undefined'
+      ? (
+          window as unknown as {
+            AndroidNativeBridge?: {
+              saveBase64File?: (base64Data: string, filename: string, mimeType: string) => boolean;
+            };
+          }
+        ).AndroidNativeBridge
+      : undefined;
+
+  if (nativeBridge && typeof nativeBridge.saveBase64File === 'function') {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        const commaIdx = reader.result.indexOf(',');
+        const base64 = commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : reader.result;
+        nativeBridge.saveBase64File?.(base64, filename, mimeType);
+      }
+    };
+    reader.readAsDataURL(typedBlob);
+    return;
+  }
+
   const url = URL.createObjectURL(typedBlob);
   const a = document.createElement('a');
   a.href = url;

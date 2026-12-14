@@ -35,7 +35,7 @@ import {
   getBackgroundModelById,
   ICONIC_BACKGROUND_MODELS,
 } from '../utils/backgroundModels';
-import { formatFileSize, shareVideoFileToApps } from '../utils/galleryStore';
+import { downloadVideoSafely, formatFileSize, shareVideoFileToApps } from '../utils/galleryStore';
 import {
   buildCustomizableEffectDocument,
   extractDefaultTextFromHtml,
@@ -232,14 +232,7 @@ export function EffectCustomizerModal({
       setRenderResult(result);
 
       try {
-        const dlUrl = URL.createObjectURL(result.blob);
-        const a = document.createElement('a');
-        a.href = dlUrl;
-        a.download = result.filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(dlUrl), 60000);
+        await downloadVideoSafely(result.blob, result.filename);
         setSaveFeedback(
           lang === 'bn'
             ? `সম্পন্ন (${(result.renderMs / 1000).toFixed(1)}s) — ভিডিও সরাসরি ডাউনলোড হচ্ছে!`
@@ -805,14 +798,16 @@ export function EffectCustomizerModal({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <a
-                        href={resultBlobUrl}
-                        download={renderResult.filename}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void downloadVideoSafely(renderResult.blob, renderResult.filename);
+                        }}
                         className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>{lang === 'bn' ? 'ডাউনলোড' : 'Download'}</span>
-                      </a>
+                      </button>
 
                       <button
                         type="button"

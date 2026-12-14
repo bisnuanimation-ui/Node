@@ -1,4 +1,11 @@
-import { signInWithPopup, signOut, onAuthStateChanged, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { Component, ErrorInfo, ReactNode, useCallback, useEffect, useState } from 'react';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AuthGateScreen, UpgradePlanModal } from './components/AuthSubscriptionGate';
@@ -130,6 +137,7 @@ function StudioApp() {
 
   useEffect(() => {
     testFirestoreConnection().catch(() => {});
+    getRedirectResult(auth).catch(() => {});
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
@@ -244,7 +252,22 @@ function StudioApp() {
   }, []);
 
   const handleSignIn = async () => {
-    await signInWithPopup(auth, googleProvider);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      throw err;
+    }
   };
 
   const handleSignOut = async () => {
