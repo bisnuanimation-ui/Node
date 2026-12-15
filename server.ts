@@ -158,6 +158,18 @@ async function startServer() {
   const ffmpegBinAtStartup = await resolveFfmpegExecutable();
   const ffmpegReady = Boolean(ffmpegBinAtStartup);
 
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Download-Url, Content-Disposition');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,

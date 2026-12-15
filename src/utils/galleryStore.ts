@@ -1,4 +1,5 @@
 import { SavedExportRecord } from '../types/studio';
+import { apiUrl } from './apiUrl';
 
 const DB_NAME = 'chromatypestudio_gallery_db';
 const STORE_NAME = 'exports';
@@ -19,6 +20,7 @@ export interface AndroidNativeBridgeApi {
   stopFloatingService?: () => void;
   canBrowseInOverlay?: () => boolean;
   openInAppBrowser?: (url: string) => void;
+  requestRemoteApi?: (method: string, pathAndQuery: string, jsonBody: string) => string;
   saveBase64File?: (base64Data: string, filename: string, mimeType: string) => boolean;
   downloadUrlToGallery?: (fileUrl: string, filename: string, mimeType: string) => boolean;
 }
@@ -112,7 +114,7 @@ export async function triggerFileDownload(blob: Blob, filename: string): Promise
     if (typeof nativeBridge.downloadUrlToGallery === 'function') {
       try {
         const cacheRes = await fetch(
-          `/api/cache-download?filename=${encodeURIComponent(filename)}`,
+          apiUrl(`/api/cache-download?filename=${encodeURIComponent(filename)}`),
           {
             method: 'POST',
             body: typedBlob,
@@ -121,7 +123,9 @@ export async function triggerFileDownload(blob: Blob, filename: string): Promise
         if (cacheRes.ok) {
           const payload = (await cacheRes.json()) as { downloadUrl?: string };
           if (payload.downloadUrl) {
-            const absUrl = `${window.location.origin}${payload.downloadUrl}`;
+            const absUrl = payload.downloadUrl.startsWith('http')
+              ? payload.downloadUrl
+              : apiUrl(payload.downloadUrl);
             nativeBridge.downloadUrlToGallery(absUrl, filename, mimeType);
             return true;
           }

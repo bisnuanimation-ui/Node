@@ -26,6 +26,7 @@ import {
 } from '../data/presets';
 import { previewAudioPreset } from '../engine/audioSynth';
 import { ExportProgress, ExportResult } from '../engine/videoExporter';
+import { apiFetchJson } from '../utils/apiUrl';
 import {
   AspectRatio,
   AudioPresetId,
@@ -132,16 +133,15 @@ export function InspectorPanel({
     setAiLoading(true);
     setAiError(null);
     try {
-      const res = await fetch('/api/generate-script', {
+      const res = await apiFetchJson('/api/generate-script', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           topic: aiTopic.trim(),
           language: lang,
           tone: aiTone,
-        }),
+        },
       });
-      const data = (await res.json()) as { ideas?: ScriptIdea[]; error?: string };
+      const data = JSON.parse(res.text || '{}') as { ideas?: ScriptIdea[]; error?: string };
       if (!res.ok) {
         throw new Error(data.error || 'Failed to generate AI script.');
       }

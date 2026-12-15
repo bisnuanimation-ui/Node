@@ -382,6 +382,13 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -787,6 +794,63 @@ public class ChromaTypeJsBridge {
     }
 
     @JavascriptInterface
+    public String requestRemoteApi(String method, String pathAndQuery, String jsonBody) {
+        HttpURLConnection conn = null;
+        try {
+            String safePath = (pathAndQuery == null || pathAndQuery.isEmpty()) ? "/api/health" : pathAndQuery;
+            if (!safePath.startsWith("/")) {
+                safePath = "/" + safePath;
+            }
+            URL url = new URL("https://chromatype-studio-2.ai.studio" + safePath);
+            conn = (HttpURLConnection) url.openConnection();
+            String safeMethod = "POST".equalsIgnoreCase(method) ? "POST" : "GET";
+            conn.setRequestMethod(safeMethod);
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(25000);
+            conn.setRequestProperty("Accept", "application/json");
+            if ("POST".equals(safeMethod)) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                byte[] bytes = (jsonBody == null ? "{}" : jsonBody).getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                }
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+            StringBuilder sb = new StringBuilder();
+            if (stream != null) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line).append((char) 10);
+                    }
+                }
+            }
+            JSONObject out = new JSONObject();
+            out.put("status", code);
+            out.put("contentType", conn.getContentType() != null ? conn.getContentType() : "application/json");
+            out.put("body", sb.toString());
+            return out.toString();
+        } catch (Exception e) {
+            try {
+                JSONObject err = new JSONObject();
+                err.put("status", 0);
+                err.put("contentType", "application/json");
+                err.put("body", "");
+                err.put("error", e.getMessage() != null ? e.getMessage() : "network_error");
+                return err.toString();
+            } catch (Exception ignored) {
+                return "{}";
+            }
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    @JavascriptInterface
     public boolean saveBase64File(String base64Data, String filename, String mimeType) {
         return GalleryDownloadHelper.saveBase64File(context, base64Data, filename, mimeType);
     }
@@ -817,6 +881,7 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -830,6 +895,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -837,6 +904,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.io.InputStream;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -845,7 +913,11 @@ import org.json.JSONArray;
 public class FloatingOverlayService extends Service {
     private static final String CHANNEL_ID = "chromatypestudio_overlay_channel";
     private static final int NOTIFICATION_ID = 1001;
-    private static final String MINI_STUDIO_URL = "https://chromatype-studio-2.ai.studio/?mini=1";
+    private static final String MINI_STUDIO_URL = "https://localhost/?mini=1";
+    private static final String KEY_MINI_WIDTH = "mini_width_px";
+    private static final String KEY_MINI_HEIGHT = "mini_height_px";
+    private static final String KEY_MINI_X = "mini_pos_x";
+    private static final String KEY_MINI_Y = "mini_pos_y";
 
     public static final String ACTION_REFRESH_CONFIG = "com.chromatypestudio.app.ACTION_REFRESH_CONFIG";
     public static final String ACTION_OPEN_MINI = "com.chromatypestudio.app.ACTION_OPEN_MINI";
@@ -1147,8 +1219,15 @@ public class FloatingOverlayService extends Service {
 
     private void createMiniWindow() {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int widthPx = Math.min(dp(316), Math.round(dm.widthPixels * 0.88f));
-        int heightPx = Math.min(dp(450), Math.round(dm.heightPixels * 0.66f));
+        SharedPreferences prefs = getSharedPreferences(ChromaTypeJsBridge.PREFS_NAME, MODE_PRIVATE);
+        int defaultW = Math.min(dp(316), Math.round(dm.widthPixels * 0.88f));
+        int defaultH = Math.min(dp(450), Math.round(dm.heightPixels * 0.66f));
+        int minW = dp(220);
+        int maxW = Math.max(minW, dm.widthPixels - dp(10));
+        int minH = dp(250);
+        int maxH = Math.max(minH, dm.heightPixels - dp(68));
+        int widthPx = Math.max(minW, Math.min(maxW, prefs.getInt(KEY_MINI_WIDTH, defaultW)));
+        int heightPx = Math.max(minH, Math.min(maxH, prefs.getInt(KEY_MINI_HEIGHT, defaultH)));
 
         miniWindowView = new LinearLayout(this);
         miniWindowView.setOrientation(LinearLayout.VERTICAL);
@@ -1232,7 +1311,36 @@ public class FloatingOverlayService extends Service {
 
         miniWebView.addJavascriptInterface(new ChromaTypeJsBridge(this), "AndroidNativeBridge");
         GalleryDownloadHelper.attachWebViewDownloadListener(this, miniWebView);
-        miniWebView.setWebViewClient(new WebViewClient());
+        miniWebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                if (uri != null && "localhost".equalsIgnoreCase(uri.getHost())) {
+                    String reqPath = uri.getPath();
+                    if (reqPath == null || !reqPath.startsWith("/api/")) {
+                        if (reqPath == null || reqPath.isEmpty() || "/".equals(reqPath)) {
+                            reqPath = "/index.html";
+                        }
+                        if (reqPath.startsWith("/")) {
+                            reqPath = reqPath.substring(1);
+                        }
+                        try {
+                            InputStream is = getAssets().open("public/" + reqPath);
+                            return new WebResourceResponse(guessAssetMime(reqPath), "UTF-8", is);
+                        } catch (Exception ignored) {
+                            if (!reqPath.contains(".")) {
+                                try {
+                                    InputStream fallback = getAssets().open("public/index.html");
+                                    return new WebResourceResponse("text/html", "UTF-8", fallback);
+                                } catch (Exception ignored2) {
+                                }
+                            }
+                        }
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+        });
         miniWebView.setBackgroundColor(Color.parseColor("#0B0E14"));
         miniWebView.loadUrl(MINI_STUDIO_URL);
 
@@ -1326,6 +1434,37 @@ public class FloatingOverlayService extends Service {
         );
         miniWindowView.addView(miniBodyFrame, webLp);
 
+        // Bottom Custom Resize Bar (drag corner handle or tap - / + to make smaller/larger over CapCut)
+        LinearLayout resizeBar = new LinearLayout(this);
+        resizeBar.setOrientation(LinearLayout.HORIZONTAL);
+        resizeBar.setGravity(Gravity.CENTER_VERTICAL);
+        resizeBar.setPadding(dp(8), dp(2), dp(6), dp(2));
+        resizeBar.setBackgroundColor(Color.parseColor("#FF141822"));
+
+        TextView shrinkBtn = createHeaderIconBtn("−", Color.parseColor("#CBD5E1"));
+        shrinkBtn.setOnClickListener(v -> stepMiniSize(-dp(28), -dp(44)));
+        resizeBar.addView(shrinkBtn);
+
+        TextView growBtn = createHeaderIconBtn("+", Color.parseColor("#CBD5E1"));
+        growBtn.setOnClickListener(v -> stepMiniSize(dp(28), dp(44)));
+        resizeBar.addView(growBtn);
+
+        TextView resizeHint = new TextView(this);
+        resizeHint.setText("টেনে ছোট/বড় করুন");
+        resizeHint.setTextColor(Color.parseColor("#8B949E"));
+        resizeHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        resizeHint.setGravity(Gravity.CENTER);
+        resizeBar.addView(resizeHint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView cornerGrip = new TextView(this);
+        cornerGrip.setText("◢");
+        cornerGrip.setTextColor(Color.parseColor("#C8F904"));
+        cornerGrip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        cornerGrip.setGravity(Gravity.CENTER);
+        resizeBar.addView(cornerGrip, new LinearLayout.LayoutParams(dp(42), dp(26)));
+
+        miniWindowView.addView(resizeBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
+
         miniParams = new WindowManager.LayoutParams(
             widthPx,
             heightPx,
@@ -1335,8 +1474,10 @@ public class FloatingOverlayService extends Service {
             PixelFormat.TRANSLUCENT
         );
         miniParams.gravity = Gravity.TOP | Gravity.START;
-        miniParams.x = Math.max(dp(12), (dm.widthPixels - widthPx) / 2);
-        miniParams.y = dp(90);
+        int defaultX = Math.max(dp(10), (dm.widthPixels - widthPx) / 2);
+        int defaultY = dp(84);
+        miniParams.x = Math.max(0, Math.min(dm.widthPixels - dp(80), prefs.getInt(KEY_MINI_X, defaultX)));
+        miniParams.y = Math.max(0, Math.min(dm.heightPixels - dp(120), prefs.getInt(KEY_MINI_Y, defaultY)));
         miniParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
 
         headerBar.setOnTouchListener(new View.OnTouchListener() {
@@ -1355,11 +1496,52 @@ public class FloatingOverlayService extends Service {
                         initTouchY = event.getRawY();
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        miniParams.x = initX + Math.round(event.getRawX() - initTouchX);
-                        miniParams.y = initY + Math.round(event.getRawY() - initTouchY);
+                        miniParams.x = Math.max(0, Math.min(dm.widthPixels - dp(60), initX + Math.round(event.getRawX() - initTouchX)));
+                        miniParams.y = Math.max(0, Math.min(dm.heightPixels - dp(80), initY + Math.round(event.getRawY() - initTouchY)));
                         if (windowManager != null && miniWindowView != null) {
                             windowManager.updateViewLayout(miniWindowView, miniParams);
                         }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        saveMiniBounds();
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+
+        cornerGrip.setOnTouchListener(new View.OnTouchListener() {
+            private int initW;
+            private int initH;
+            private float initTouchX;
+            private float initTouchY;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                DisplayMetrics liveDm = getResources().getDisplayMetrics();
+                int liveMinW = dp(220);
+                int liveMaxW = Math.max(liveMinW, liveDm.widthPixels - dp(10));
+                int liveMinH = dp(250);
+                int liveMaxH = Math.max(liveMinH, liveDm.heightPixels - dp(68));
+                switch (event.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        initW = miniParams.width;
+                        initH = miniParams.height;
+                        initTouchX = event.getRawX();
+                        initTouchY = event.getRawY();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int nextW = initW + Math.round(event.getRawX() - initTouchX);
+                        int nextH = initH + Math.round(event.getRawY() - initTouchY);
+                        miniParams.width = Math.max(liveMinW, Math.min(liveMaxW, nextW));
+                        miniParams.height = Math.max(liveMinH, Math.min(liveMaxH, nextH));
+                        if (windowManager != null && miniWindowView != null) {
+                            windowManager.updateViewLayout(miniWindowView, miniParams);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        saveMiniBounds();
                         return true;
                     default:
                         return false;
@@ -1369,6 +1551,44 @@ public class FloatingOverlayService extends Service {
 
         miniWindowView.setVisibility(View.GONE);
         windowManager.addView(miniWindowView, miniParams);
+    }
+
+    private String guessAssetMime(String reqPath) {
+        String lower = reqPath.toLowerCase(java.util.Locale.US);
+        if (lower.endsWith(".html")) return "text/html";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        return "application/octet-stream";
+    }
+
+    private void saveMiniBounds() {
+        if (miniParams == null) return;
+        getSharedPreferences(ChromaTypeJsBridge.PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_MINI_WIDTH, miniParams.width)
+            .putInt(KEY_MINI_HEIGHT, miniParams.height)
+            .putInt(KEY_MINI_X, miniParams.x)
+            .putInt(KEY_MINI_Y, miniParams.y)
+            .apply();
+    }
+
+    private void stepMiniSize(int deltaW, int deltaH) {
+        if (windowManager == null || miniWindowView == null || miniParams == null) return;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int minW = dp(220);
+        int maxW = Math.max(minW, dm.widthPixels - dp(10));
+        int minH = dp(250);
+        int maxH = Math.max(minH, dm.heightPixels - dp(68));
+        miniParams.width = Math.max(minW, Math.min(maxW, miniParams.width + deltaW));
+        miniParams.height = Math.max(minH, Math.min(maxH, miniParams.height + deltaH));
+        windowManager.updateViewLayout(miniWindowView, miniParams);
+        saveMiniBounds();
     }
 
     private void toggleMiniSize() {
@@ -1383,6 +1603,7 @@ public class FloatingOverlayService extends Service {
             miniParams.height = Math.min(dp(450), Math.round(dm.heightPixels * 0.66f));
         }
         windowManager.updateViewLayout(miniWindowView, miniParams);
+        saveMiniBounds();
     }
 
     private TextView createHeaderIconBtn(String text, int color) {

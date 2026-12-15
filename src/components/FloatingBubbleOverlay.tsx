@@ -1,6 +1,7 @@
 import { Film, Layers, Maximize2, Minimize2, Sparkles, Wand2, X } from 'lucide-react';
 import { useState } from 'react';
 import { CloudTemplateRecord, StudioLang, TextProjectConfig } from '../types/studio';
+import { apiFetchJson } from '../utils/apiUrl';
 
 interface ScriptIdea {
   title: string;
@@ -56,16 +57,15 @@ export function FloatingBubbleOverlay({
     setLoadingAi(true);
     setAiError(null);
     try {
-      const res = await fetch('/api/generate-script', {
+      const res = await apiFetchJson('/api/generate-script', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           topic: topic.trim(),
           language: lang,
           tone: 'Viral CapCut Reels Hook',
-        }),
+        },
       });
-      const data = (await res.json()) as { ideas?: ScriptIdea[]; error?: string };
+      const data = JSON.parse(res.text || '{}') as { ideas?: ScriptIdea[]; error?: string };
       if (!res.ok) {
         throw new Error(data.error || 'AI generation failed.');
       }

@@ -5,7 +5,8 @@ const config: CapacitorConfig = {
   appName: 'Chromatype Studio',
   webDir: 'dist',
   server: {
-    url: 'https://chromatype-studio-2.ai.studio',
+    androidScheme: 'https',
+    hostname: 'localhost',
     cleartext: true,
     allowNavigation: [
       'chromatype-studio-2.ai.studio',

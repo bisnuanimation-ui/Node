@@ -1,4 +1,5 @@
 import { DEFAULT_PROJECT_CONFIG, FONT_OPTIONS, getExportDimensions } from '../data/presets';
+import { apiUrl } from '../utils/apiUrl';
 import { getBackgroundModelById } from '../utils/backgroundModels';
 import { synthesizePresetWavBytes } from './audioSynth';
 import { renderAnimationFrame } from './canvasRenderer';
@@ -329,7 +330,7 @@ async function sendFramesToFfmpeg(
   const startedAt = performance.now();
 
   try {
-    const response = await fetch('/api/render', {
+    const response = await fetch(apiUrl('/api/render'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: payload,

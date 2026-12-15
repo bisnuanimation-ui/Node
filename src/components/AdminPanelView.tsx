@@ -27,6 +27,7 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 're
 import { DEFAULT_PROJECT_CONFIG } from '../data/presets';
 import { compressImageFileToDataUrl } from '../firebase/materialService';
 import { ADMIN_EMAIL, getRemainingDays } from '../firebase/userSubscriptionService';
+import { apiFetchJson } from '../utils/apiUrl';
 import {
   AdminMotionTemplateRecord,
   AspectRatio,
@@ -338,12 +339,11 @@ export function AdminPanelView({
 
     setVerifyingPasscode(true);
     try {
-      const res = await fetch('/api/admin/verify-passcode', {
+      const res = await apiFetchJson('/api/admin/verify-passcode', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode: passcodeInput.trim() }),
+        body: { passcode: passcodeInput.trim() },
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = JSON.parse(res.text || '{}') as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Incorrect admin password.');
       }
@@ -473,18 +473,17 @@ export function AdminPanelView({
     setAnalyzingAi(true);
     setAiError(null);
     try {
-      const res = await fetch('/api/analyze-effect', {
+      const res = await apiFetchJson('/api/analyze-effect', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           htmlCode: targetHtml,
           cssCode: targetCss,
           jsCode: targetJs,
           videoGoal: goal,
           language: lang,
-        }),
+        },
       });
-      const data = (await res.json()) as AiAnalysisResult & { error?: string };
+      const data = JSON.parse(res.text || '{}') as AiAnalysisResult & { error?: string };
       if (!res.ok) {
         throw new Error(data.error || 'AI analysis failed.');
       }

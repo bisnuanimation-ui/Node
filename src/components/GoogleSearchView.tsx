@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { StudioLang } from '../types/studio';
+import { apiFetchJson, apiUrl } from '../utils/apiUrl';
 import { getAndroidNativeBridge } from '../utils/galleryStore';
 
 interface SearchResultItem {
@@ -84,12 +85,12 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
   const loadBrowserExtract = async (urlToLoad: string) => {
     setExtractLoading(true);
     try {
-      const res = await fetch(`/api/browse-extract?url=${encodeURIComponent(urlToLoad)}`);
+      const res = await apiFetchJson(`/api/browse-extract?url=${encodeURIComponent(urlToLoad)}`);
       if (!res.ok) {
         setExtractedMedia([]);
         return;
       }
-      const data = (await res.json()) as {
+      const data = JSON.parse(res.text) as {
         finalUrl?: string;
         title?: string;
         isDirectMedia?: boolean;
@@ -145,7 +146,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
       mediaUrl.split('/').pop()?.split('?')[0]?.replace(/[^a-zA-Z0-9._-]/g, '_') ||
       `chromatype-${Date.now()}.jpg`;
     const proxyPath = `/api/proxy-media?url=${encodeURIComponent(mediaUrl)}&filename=${encodeURIComponent(filename)}`;
-    const absProxyUrl = `${window.location.origin}${proxyPath}`;
+    const absProxyUrl = apiUrl(proxyPath);
 
     const mimeGuess = /\.(mp4|webm|mov)(\?|$)/i.test(filename)
       ? 'video/mp4'
@@ -215,17 +216,13 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
       setError(null);
 
       try {
-        const res = await fetch('/api/google-search', {
+        const res = await apiFetchJson('/api/google-search', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({ query: trimmed, language: lang }),
+          body: { query: trimmed, language: lang },
         });
 
-        const rawText = await res.text();
-        const contentType = res.headers.get('content-type') || '';
+        const rawText = res.text;
+        const contentType = res.contentType;
 
         if (seq !== latestSearchSeqRef.current) return;
 
@@ -444,7 +441,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                 key={`${browserUrl}-${browserReloadSeed}`}
                 title={browserTitle || 'In-App Browser'}
                 sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-                src={`/api/browse-frame?url=${encodeURIComponent(browserUrl)}`}
+                src={apiUrl(`/api/browse-frame?url=${encodeURIComponent(browserUrl)}`)}
                 className={`w-full border-0 bg-white ${
                   compact ? 'h-[260px]' : 'h-[62vh] min-h-[380px]'
                 }`}
@@ -491,7 +488,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                       <div className="relative h-28 bg-[#05070A] flex items-center justify-center overflow-hidden">
                         {item.kind === 'image' ? (
                           <img
-                            src={`/api/proxy-media?inline=1&url=${encodeURIComponent(item.url)}`}
+                            src={apiUrl(`/api/proxy-media?inline=1&url=${encodeURIComponent(item.url)}`)}
                             alt={item.label}
                             referrerPolicy="no-referrer"
                             className="h-full w-full object-cover"
