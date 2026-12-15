@@ -148,12 +148,14 @@ export function FloatingCompanionHub({
   const [connectedPkgs, setConnectedPkgs] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(LOCAL_CONNECTED_KEY);
-      return saved ? (JSON.parse(saved) as string[]) : ['com.lemon.lvoverseas'];
+      return saved
+        ? (JSON.parse(saved) as string[])
+        : ['com.lemon.lvoverseas', 'com.capcut.editor', 'com.nexstreaming.app.kinemasterfree'];
     } catch {
-      return ['com.lemon.lvoverseas'];
+      return ['com.lemon.lvoverseas', 'com.capcut.editor', 'com.nexstreaming.app.kinemasterfree'];
     }
   });
-  const [onlyWhenConnected, setOnlyWhenConnected] = useState(false);
+  const [onlyWhenConnected, setOnlyWhenConnected] = useState(true);
   const [overlayPaused, setOverlayPaused] = useState(false);
   const [hasOverlayPerm, setHasOverlayPerm] = useState(false);
   const [hasUsagePerm, setHasUsagePerm] = useState(false);
@@ -178,10 +180,10 @@ export function FloatingCompanionHub({
           onlyWhenConnected?: boolean;
           paused?: boolean;
         };
-        if (Array.isArray(cfg.connectedPackages)) {
+        if (Array.isArray(cfg.connectedPackages) && cfg.connectedPackages.length > 0) {
           setConnectedPkgs(cfg.connectedPackages);
         }
-        setOnlyWhenConnected(Boolean(cfg.onlyWhenConnected));
+        setOnlyWhenConnected(cfg.onlyWhenConnected !== undefined ? Boolean(cfg.onlyWhenConnected) : true);
         setOverlayPaused(Boolean(cfg.paused));
       }
 
@@ -560,6 +562,27 @@ export function FloatingCompanionHub({
           )}
 
           {statusMsg && <p className="text-xs text-emerald-300">{statusMsg}</p>}
+
+          <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-3">
+            <a
+              href="https://www.facebook.com/share/1AKZ2w2MTy/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] text-xs font-medium text-[#60A5FA] hover:border-[#60A5FA]/50"
+            >
+              <span>Facebook</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+            <a
+              href="https://t.me/vBnCZb49IpVlYTJl"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] text-xs font-medium text-[#38BDF8] hover:border-[#38BDF8]/50"
+            >
+              <span>Telegram</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
         </div>
       </div>
     </div>

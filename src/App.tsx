@@ -34,7 +34,6 @@ import {
   ADMIN_EMAIL,
   adminGrantUserPlan,
   ensureUserTrialProfile,
-  getRemainingDays,
   isSubscriptionActive,
   subscribeAllUsersForAdmin,
   subscribeMySubscription,
@@ -109,7 +108,7 @@ function StudioApp() {
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('mini') === '1';
 
-  const [lang, setLang] = useState<StudioLang>(loadInitialLang);
+  const [lang] = useState<StudioLang>('bn');
   const [activeView, setActiveView] = useState<StudioView>('showcase');
   const [galleryItems, setGalleryItems] = useState<SavedExportRecord[]>([]);
 
@@ -122,9 +121,9 @@ function StudioApp() {
   const [floatingOrbEnabled, setFloatingOrbEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(FLOATING_ORB_KEY);
-      return saved === null ? true : saved === 'true';
+      return saved === 'true';
     } catch {
-      return true;
+      return false;
     }
   });
 
@@ -291,12 +290,11 @@ function StudioApp() {
 
   if (!user) {
     return (
-      <AuthGateScreen lang={lang} onGoogleSignIn={handleSignIn} onChangeLang={setLang} />
+      <AuthGateScreen lang={lang} onGoogleSignIn={handleSignIn} />
     );
   }
 
   const hasActiveAccess = isSubscriptionActive(userProfile, user.email);
-  const remainingDays = userProfile ? getRemainingDays(userProfile.expiresAtMs) : 0;
 
   return (
     <div
@@ -308,15 +306,10 @@ function StudioApp() {
         activeView={activeView}
         onChangeView={setActiveView}
         lang={lang}
-        onChangeLang={setLang}
         videosCount={galleryItems.length}
-        userEmail={user.email}
-        remainingDays={remainingDays}
         isAdmin={isAdminUser}
         compact={isMiniWindow}
-        onOpenPlans={() => setShowPlanModal(true)}
         onOpenFloatingHub={() => setFloatingHubOpen(true)}
-        onSignOut={handleSignOut}
       />
 
       <main

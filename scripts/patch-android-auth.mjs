@@ -482,11 +482,22 @@ public class ChromaTypeJsBridge {
         startNewTaskActivity(intent);
     }
 
+    public static String getDefaultConnectedJson() {
+        return new JSONArray(Arrays.asList(
+            "com.lemon.lvoverseas",
+            "com.capcut.editor",
+            "com.nexstreaming.app.kinemasterfree",
+            "com.camerasideas.instashot",
+            "com.frontrow.vlog",
+            "com.alightcreative.motion"
+        )).toString();
+    }
+
     @JavascriptInterface
     public String getInstalledAppsJson() {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String connectedRaw = prefs.getString(KEY_CONNECTED_APPS, "[]");
+            String connectedRaw = prefs.getString(KEY_CONNECTED_APPS, getDefaultConnectedJson());
             Set<String> connectedSet = new HashSet<>();
             JSONArray arr = new JSONArray(connectedRaw);
             for (int i = 0; i < arr.length(); i++) {
@@ -548,8 +559,8 @@ public class ChromaTypeJsBridge {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             JSONObject obj = new JSONObject();
-            obj.put("connectedPackages", new JSONArray(prefs.getString(KEY_CONNECTED_APPS, "[]")));
-            obj.put("onlyWhenConnected", prefs.getBoolean(KEY_ONLY_WHEN_CONNECTED, false));
+            obj.put("connectedPackages", new JSONArray(prefs.getString(KEY_CONNECTED_APPS, getDefaultConnectedJson())));
+            obj.put("onlyWhenConnected", prefs.getBoolean(KEY_ONLY_WHEN_CONNECTED, true));
             obj.put("paused", prefs.getBoolean(KEY_OVERLAY_PAUSED, false));
             obj.put("hasOverlay", hasOverlayPermission());
             obj.put("hasUsageStats", hasUsageStatsPermission());
@@ -823,7 +834,7 @@ public class FloatingOverlayService extends Service {
 
     private final Handler monitorHandler = new Handler(Looper.getMainLooper());
     private final Set<String> connectedPackages = new HashSet<>();
-    private boolean onlyWhenConnected = false;
+    private boolean onlyWhenConnected = true;
     private boolean paused = false;
     private String lastForegroundPackage = "";
     private boolean isConnectedAppActive = false;
@@ -865,11 +876,11 @@ public class FloatingOverlayService extends Service {
 
     private void loadConfig() {
         SharedPreferences prefs = getSharedPreferences(ChromaTypeJsBridge.PREFS_NAME, MODE_PRIVATE);
-        onlyWhenConnected = prefs.getBoolean(ChromaTypeJsBridge.KEY_ONLY_WHEN_CONNECTED, false);
+        onlyWhenConnected = prefs.getBoolean(ChromaTypeJsBridge.KEY_ONLY_WHEN_CONNECTED, true);
         paused = prefs.getBoolean(ChromaTypeJsBridge.KEY_OVERLAY_PAUSED, false);
         connectedPackages.clear();
         try {
-            JSONArray arr = new JSONArray(prefs.getString(ChromaTypeJsBridge.KEY_CONNECTED_APPS, "[]"));
+            JSONArray arr = new JSONArray(prefs.getString(ChromaTypeJsBridge.KEY_CONNECTED_APPS, ChromaTypeJsBridge.getDefaultConnectedJson()));
             for (int i = 0; i < arr.length(); i++) {
                 String pkg = arr.optString(i, "").trim();
                 if (!pkg.isEmpty()) {
@@ -930,9 +941,9 @@ public class FloatingOverlayService extends Service {
         if (orbView == null || orbBackground == null) return;
 
         boolean shouldHide = paused || miniExpanded;
-        if (!shouldHide && onlyWhenConnected && !connectedPackages.isEmpty()) {
-            boolean inSelf = getPackageName().equals(lastForegroundPackage);
-            if (!isConnectedAppActive && !inSelf) {
+        if (!shouldHide && onlyWhenConnected) {
+            // Show floating CT badge ONLY when a connected editor app (e.g. CapCut, KineMaster) is active
+            if (!isConnectedAppActive) {
                 shouldHide = true;
             }
         }
