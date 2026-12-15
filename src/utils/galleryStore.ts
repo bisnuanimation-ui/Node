@@ -23,6 +23,7 @@ export interface AndroidNativeBridgeApi {
   requestRemoteApi?: (method: string, pathAndQuery: string, jsonBody: string) => string;
   saveBase64File?: (base64Data: string, filename: string, mimeType: string) => boolean;
   downloadUrlToGallery?: (fileUrl: string, filename: string, mimeType: string) => boolean;
+  shareMediaUrl?: (fileUrl: string, filename: string, mimeType: string) => void;
 }
 
 export function getAndroidNativeBridge(): AndroidNativeBridgeApi | undefined {

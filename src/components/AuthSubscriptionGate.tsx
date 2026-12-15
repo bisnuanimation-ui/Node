@@ -25,6 +25,32 @@ export const SOCIAL_LINKS = {
   telegram: 'https://t.me/vBnCZb49IpVlYTJl',
 };
 
+export function mapGoogleAuthErrorBn(err: unknown): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: string }).code)
+      : '';
+  const host =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'এই ডোমেইন';
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `"${host}" ডোমেইনটি Firebase Console → Authentication → Settings → Authorized domains-এ যোগ করা নেই। অনুগ্রহ করে সেখানে "${host}" যুক্ত করুন।`;
+    case 'auth/popup-closed-by-user':
+      return 'Google অ্যাকাউন্ট নির্বাচন বাতিল করা হয়েছে। আবার চেষ্টা করুন।';
+    case 'auth/popup-blocked':
+      return 'পপআপ ব্লক হয়েছে—ব্রাউজার থেকে পপআপ অনুমতি দিন অথবা আবার চাপুন।';
+    case 'auth/network-request-failed':
+      return 'ইন্টারনেট সংযোগ দুর্বল বা বিচ্ছিন্ন। নেট চেক করে আবার চেষ্টা করুন।';
+    case 'auth/too-many-requests':
+      return 'অনেকবার চেষ্টা করা হয়েছে, কিছুক্ষণ পর আবার চেষ্টা করুন।';
+    default:
+      return err instanceof Error ? err.message : 'Google লগইন সম্পন্ন করা যায়নি।';
+  }
+}
+
 interface AuthGateScreenProps {
   lang: StudioLang;
   onGoogleSignIn: () => Promise<void>;
@@ -40,13 +66,7 @@ export function AuthGateScreen({ lang, onGoogleSignIn }: AuthGateScreenProps) {
     try {
       await onGoogleSignIn();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : lang === 'bn'
-            ? 'গুগল সাইন ইন সফল হয়নি। আবার চেষ্টা করুন।'
-            : 'Google sign-in failed. Please try again.',
-      );
+      setError(mapGoogleAuthErrorBn(err));
     } finally {
       setSigningIn(false);
     }
@@ -70,75 +90,40 @@ export function AuthGateScreen({ lang, onGoogleSignIn }: AuthGateScreenProps) {
             ChromaType Studio
           </span>
         </div>
+
+        <span className="inline-flex items-center gap-1 rounded-full border border-[#C8F904]/30 bg-[#C8F904]/10 px-2.5 py-1 text-[10px] font-semibold text-[#C8F904]">
+          <Sparkles className="h-3 w-3" />
+          <span>{lang === 'bn' ? '৭ দিন ফ্রি' : '7 Days Free'}</span>
+        </span>
       </div>
 
-      {/* Main Direct Google Login Card */}
-      <main className="mx-auto my-6 w-full max-w-[400px] space-y-6">
+      {/* Main Google Sign-In Card */}
+      <main className="mx-auto my-5 w-full max-w-[410px] space-y-5">
         <div className="space-y-2 text-center">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C8F904]/30 bg-[#C8F904]/10 px-3 py-1 text-[11px] font-semibold text-[#C8F904]">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>{lang === 'bn' ? '৭ দিন ফ্রি ট্রায়াল' : '7 Days Free Trial'}</span>
-          </div>
-
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            {lang === 'bn' ? 'স্বাগতম!' : 'Welcome!'}
+            {lang === 'bn' ? 'Google দিয়ে লগইন করুন' : 'Sign in with Google'}
           </h1>
-          <p className="text-xs sm:text-sm text-[#9CA3AF]">
-            {lang === 'bn'
-              ? 'এক ট্যাপেই সরাসরি Google দিয়ে লগইন করুন — কোনো পাসওয়ার্ড লাগবে না।'
-              : 'Sign in directly with Google in one tap — no password needed.'}
+          <p className="text-xs sm:text-sm leading-relaxed text-[#9CA3AF]">
+            নিচের বাটনে ট্যাপ করলে আপনার ফোনের সব Google অ্যাকাউন্টের তালিকা খুলবে—যেকোনো একটি
+            বেছে নিলেই সরাসরি লগইন হয়ে যাবে।
           </p>
         </div>
 
         <div className="rounded-3xl border border-white/[0.08] bg-[#121519]/90 p-5 shadow-2xl space-y-4">
-          <div className="space-y-2.5 text-xs text-[#CBD5E1]">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C8F904]/15 text-[#C8F904]">
-                <Check className="h-3 w-3" />
-              </span>
-              <span>
-                {lang === 'bn'
-                  ? 'সকল প্রিমিয়াম টেক্সট অ্যানিমেশন ও ফটো টেমপ্লেট'
-                  : 'All animated text & photo templates'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C8F904]/15 text-[#C8F904]">
-                <Check className="h-3 w-3" />
-              </span>
-              <span>
-                {lang === 'bn'
-                  ? 'CapCut বা যেকোনো অ্যাপে ভাসমান মিনি-উইন্ডো কানেক্ট'
-                  : 'Connect floating mini-window to CapCut or any app'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C8F904]/15 text-[#C8F904]">
-                <Check className="h-3 w-3" />
-              </span>
-              <span>
-                {lang === 'bn'
-                  ? 'সরাসরি প্রোফাইল ও প্রিমিয়াম মেয়াদ ক্লাউড সিঙ্ক'
-                  : 'Direct Google profile & subscription cloud sync'}
-              </span>
-            </div>
-          </div>
-
           {error && (
-            <p className="rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200 text-center">
+            <p className="rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-red-200 text-center">
               {error}
             </p>
           )}
 
-          {/* Direct 1-Tap Google Sign-In CTA */}
           <button
             type="button"
             disabled={signingIn}
-            onClick={handleGoogleLogin}
+            onClick={() => void handleGoogleLogin()}
             className="flex min-h-[54px] w-full items-center justify-center gap-3 rounded-full bg-[#C8F904] px-6 text-sm font-bold text-[#070908] shadow-[0_8px_28px_rgba(200,249,4,0.28)] hover:bg-[#d6ff2e] active:scale-[0.99] transition-all disabled:opacity-60"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white shadow-sm">
-              <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white">
+              <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
                 <path
                   fill="#EA4335"
                   d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"
@@ -157,16 +142,12 @@ export function AuthGateScreen({ lang, onGoogleSignIn }: AuthGateScreenProps) {
                 />
               </svg>
             </span>
-            <span>
-              {signingIn
-                ? lang === 'bn'
-                  ? 'Google-এ যুক্ত হচ্ছে...'
-                  : 'Connecting Google...'
-                : lang === 'bn'
-                  ? 'Google দিয়ে সরাসরি লগইন করুন'
-                  : 'Continue Directly with Google'}
-            </span>
+            <span>{signingIn ? 'Google অ্যাকাউন্ট খুলছে...' : 'Google দিয়ে লগইন করুন'}</span>
           </button>
+
+          <p className="text-center text-[11px] text-[#8B949E]">
+            প্রতিটি নতুন অ্যাকাউন্টে ৭ দিনের ফ্রি ট্রায়াল অটোমেটিক চালু হবে।
+          </p>
         </div>
 
         {/* Community & Support Links */}

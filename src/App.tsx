@@ -131,6 +131,7 @@ function StudioApp() {
   useEffect(() => {
     testFirestoreConnection().catch(() => {});
     getRedirectResult(auth).catch(() => {});
+
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
@@ -270,9 +271,7 @@ function StudioApp() {
   }
 
   if (!user) {
-    return (
-      <AuthGateScreen lang={lang} onGoogleSignIn={handleSignIn} />
-    );
+    return <AuthGateScreen lang={lang} onGoogleSignIn={handleSignIn} />;
   }
 
   const hasActiveAccess = isSubscriptionActive(userProfile, user.email);

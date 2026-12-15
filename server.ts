@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -255,6 +256,8 @@ async function startServer() {
     },
   );
 
+  const searchCache = new Map<string, { expiresAt: number; payload: unknown }>();
+
   app.post('/api/google-search', express.json({ limit: '64kb' }), async (req, res) => {
     const query = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 300) : '';
     const lang = req.body?.language === 'en' ? 'en' : 'bn';
@@ -262,6 +265,22 @@ async function startServer() {
       res.status(400).json({ error: 'Search query is required.' });
       return;
     }
+
+    const cacheKey = `${lang}:${query.toLowerCase()}`;
+    const cached = searchCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    const saveCacheAndRespond = (payload: unknown) => {
+      if (searchCache.size > 100) {
+        const firstKey = searchCache.keys().next().value;
+        if (firstKey) searchCache.delete(firstKey);
+      }
+      searchCache.set(cacheKey, { expiresAt: Date.now() + 90_000, payload });
+      res.json(payload);
+    };
 
     const customKey = process.env.GOOGLE_SEARCH_API_KEY?.trim();
     const customCx = process.env.GOOGLE_SEARCH_CX?.trim();
@@ -272,8 +291,11 @@ async function startServer() {
         searchUrl.searchParams.set('key', customKey);
         searchUrl.searchParams.set('cx', customCx);
         searchUrl.searchParams.set('q', query);
-        searchUrl.searchParams.set('num', '8');
-        const cseRes = await fetch(searchUrl.toString());
+        searchUrl.searchParams.set('num', '10');
+        const cseController = new AbortController();
+        const cseTimer = setTimeout(() => cseController.abort(), 4000);
+        const cseRes = await fetch(searchUrl.toString(), { signal: cseController.signal });
+        clearTimeout(cseTimer);
         if (cseRes.ok) {
           const cseData = (await cseRes.json()) as {
             items?: Array<{ title?: string; link?: string; snippet?: string; displayLink?: string }>;
@@ -284,91 +306,38 @@ async function startServer() {
             domain: item.displayLink || '',
             snippet: item.snippet || '',
           }));
-          res.json({
-            engine: 'custom-search',
-            summary: '',
-            results,
-          });
-          return;
+          if (results.length > 0) {
+            saveCacheAndRespond({ engine: 'custom-search', summary: '', results });
+            return;
+          }
         }
       } catch {
-        // Fall through to Gemini Search Grounding
+        // Fall through to fast live web search
       }
     }
 
-    const ai = getGeminiClient();
-    if (ai) {
-      try {
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: `Search the web for: "${query}". Provide a concise, helpful answer (${lang === 'bn' ? 'in clear Bengali' : 'in clear English'}) with key facts and creator takeaways.`,
-          config: {
-            tools: [{ googleSearch: {} }],
-          },
-        });
-
-        const chunks =
-          (
-            response.candidates?.[0]?.groundingMetadata?.groundingChunks as
-              | Array<{ web?: { uri?: string; title?: string } }>
-              | undefined
-          ) || [];
-
-        const seen = new Set<string>();
-        const results = chunks
-          .filter((c) => c.web?.uri)
-          .map((c) => {
-            const uri = c.web?.uri || '';
-            let domain = '';
-            try {
-              domain = new URL(uri).hostname.replace(/^www\./, '');
-            } catch {
-              domain = '';
-            }
-            return {
-              title: c.web?.title || domain || uri,
-              url: uri,
-              domain,
-              snippet: '',
-            };
-          })
-          .filter((item) => {
-            if (!item.url || seen.has(item.url)) return false;
-            seen.add(item.url);
-            return true;
-          })
-          .slice(0, 10);
-
-        res.json({
-          engine: 'google-grounding',
-          summary: (response.text || '').trim(),
-          results,
-        });
-        return;
-      } catch {
-        // Fall through to live public web search fallback (Google News RSS + Wikipedia)
-      }
-    }
+    const decodeHtml = (str: string) =>
+      str
+        .replace(/<[^>]+>/g, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 
     try {
-      const decodeHtml = (str: string) =>
-        str
-          .replace(/<[^>]+>/g, '')
-          .replace(/&amp;/g, '&')
-          .replace(/&quot;/g, '"')
-          .replace(/&#x27;|&#39;/g, "'")
-          .replace(/&lt;/g, '<')
-          .replace(/&gt;/g, '>')
-          .replace(/&nbsp;/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-
       const results: Array<{ title: string; url: string; domain: string; snippet: string }> = [];
 
-      // 1) Bing live web search (works reliably from cloud egress with direct site links)
+      // 1) Fast Direct Web Search via Bing (returns direct website links in ~300ms, no redirect wrappers)
       try {
+        const bingController = new AbortController();
+        const bingTimer = setTimeout(() => bingController.abort(), 4200);
         const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}&mkt=en-US&setlang=en-US&cc=US`;
         const bingRes = await fetch(bingUrl, {
+          signal: bingController.signal,
           headers: {
             'User-Agent':
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
@@ -376,13 +345,14 @@ async function startServer() {
             Cookie: 'SRCHHPGUSR=SRCHLANG=en; _EDGE_S=mkt=en-us&ui=en-us',
           },
         });
+        clearTimeout(bingTimer);
 
         if (bingRes.ok) {
           const bingHtml = await bingRes.text();
           const algoBlocks = bingHtml.match(/<li class="b_algo"[\s\S]*?<\/li>/gi) || [];
           const seen = new Set<string>();
           for (const block of algoBlocks) {
-            if (results.length >= 10) break;
+            if (results.length >= 12) break;
             const anchorMatch = block.match(
               /<h2[^>]*>[\s\S]*?<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i,
             );
@@ -420,19 +390,28 @@ async function startServer() {
           }
         }
       } catch {
-        // Fallback to DuckDuckGo / Wikipedia below
+        // Fall through to Wikipedia / Gemini fallback
       }
 
-      // 2) Wikipedia fallback if Bing returned nothing
-      if (results.length === 0) {
+      if (results.length > 0) {
+        saveCacheAndRespond({ engine: 'web-search', summary: '', results });
+        return;
+      }
+
+      // 2) Wikipedia fallback
+      try {
+        const wikiController = new AbortController();
+        const wikiTimer = setTimeout(() => wikiController.abort(), 3500);
         const wikiRes = await fetch(
-          `https://${lang === 'bn' ? 'bn' : 'en'}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=6&format=json`,
+          `https://${lang === 'bn' ? 'bn' : 'en'}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=8&format=json`,
           {
+            signal: wikiController.signal,
             headers: {
               'User-Agent': 'ChromaTypeStudio/1.0 (https://chromatype-studio-2.ai.studio)',
             },
           },
         );
+        clearTimeout(wikiTimer);
         if (wikiRes.ok) {
           const wikiJson = (await wikiRes.json()) as {
             query?: { search?: Array<{ title?: string; snippet?: string }> };
@@ -448,13 +427,63 @@ async function startServer() {
             });
           }
         }
+      } catch {
+        // Fall through to Gemini fallback
       }
 
-      res.json({
-        engine: 'web-search',
-        summary: '',
-        results,
-      });
+      if (results.length > 0) {
+        saveCacheAndRespond({ engine: 'wikipedia', summary: '', results });
+        return;
+      }
+
+      // 3) Gemini Search Grounding fallback if direct engines returned nothing
+      const ai = getGeminiClient();
+      if (ai) {
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Search the web for: "${query}". Provide a concise, helpful answer (${lang === 'bn' ? 'in clear Bengali' : 'in clear English'}) with key facts.`,
+          config: { tools: [{ googleSearch: {} }] },
+        });
+        const chunks =
+          (
+            response.candidates?.[0]?.groundingMetadata?.groundingChunks as
+              | Array<{ web?: { uri?: string; title?: string } }>
+              | undefined
+          ) || [];
+        const seen = new Set<string>();
+        const aiResults = chunks
+          .filter((c) => c.web?.uri)
+          .map((c) => {
+            const uri = c.web?.uri || '';
+            let domain = '';
+            try {
+              domain = new URL(uri).hostname.replace(/^www\./, '');
+            } catch {
+              domain = '';
+            }
+            return {
+              title: c.web?.title || domain || uri,
+              url: uri,
+              domain,
+              snippet: '',
+            };
+          })
+          .filter((item) => {
+            if (!item.url || seen.has(item.url)) return false;
+            seen.add(item.url);
+            return true;
+          })
+          .slice(0, 10);
+
+        saveCacheAndRespond({
+          engine: 'google-grounding',
+          summary: (response.text || '').trim(),
+          results: aiResults,
+        });
+        return;
+      }
+
+      saveCacheAndRespond({ engine: 'web-search', summary: '', results: [] });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Search failed.';
       res.status(502).json({ error: msg });
@@ -492,7 +521,9 @@ async function startServer() {
   function resolveUrlSafe(raw: string, base: string): string | null {
     try {
       const clean = raw.replace(/&amp;/g, '&').trim();
-      if (!clean || clean.startsWith('javascript:') || clean.startsWith('mailto:')) return null;
+      if (!clean || clean.startsWith('javascript:') || clean.startsWith('mailto:') || clean.startsWith('data:')) {
+        return null;
+      }
       const abs = new URL(clean, base);
       return abs.protocol === 'http:' || abs.protocol === 'https:' ? abs.toString() : null;
     } catch {
@@ -503,23 +534,38 @@ async function startServer() {
   function guessMediaName(fileUrl: string, mimeType: string): string {
     try {
       const pathname = new URL(fileUrl).pathname;
-      const base = pathname.split('/').pop() || '';
+      const base = decodeURIComponent(pathname.split('/').pop() || '');
       const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_');
-      if (cleaned && cleaned.includes('.')) return cleaned.slice(0, 64);
+      if (cleaned && cleaned.includes('.')) return cleaned.slice(0, 72);
     } catch {
       // ignore
     }
-    const ext = mimeType.includes('png')
+    const lowerMime = mimeType.toLowerCase();
+    const ext = lowerMime.includes('png')
       ? '.png'
-      : mimeType.includes('webp')
+      : lowerMime.includes('webp')
         ? '.webp'
-        : mimeType.includes('gif')
+        : lowerMime.includes('gif')
           ? '.gif'
-          : mimeType.includes('video/')
-            ? '.mp4'
-            : mimeType.includes('pdf')
-              ? '.pdf'
-              : '.jpg';
+          : lowerMime.includes('svg')
+            ? '.svg'
+            : lowerMime.includes('webm')
+              ? '.webm'
+              : lowerMime.includes('quicktime')
+                ? '.mov'
+                : lowerMime.includes('video/')
+                  ? '.mp4'
+                  : lowerMime.includes('mpeg') || lowerMime.includes('mp3')
+                    ? '.mp3'
+                    : lowerMime.includes('audio/')
+                      ? '.m4a'
+                      : lowerMime.includes('pdf')
+                        ? '.pdf'
+                        : lowerMime.includes('zip')
+                          ? '.zip'
+                          : lowerMime.includes('android.package-archive')
+                            ? '.apk'
+                            : '.jpg';
     return `chromatype-web-${Date.now()}${ext}`;
   }
 
@@ -529,19 +575,22 @@ async function startServer() {
     finalUrl: string;
     contentType: string;
     html?: string;
-    directMediaKind?: 'image' | 'video' | 'file';
+    directMediaKind?: 'image' | 'video' | 'audio' | 'file';
   }> {
     const targetStr = target.toString();
     const isWiki = /\.wikipedia\.org$/i.test(target.hostname) && target.pathname.startsWith('/wiki/');
 
-    // Wikimedia prefers an explicit descriptive App User-Agent and allows API access without 429 scraping limits
     if (isWiki) {
       try {
         const pageSlug = decodeURIComponent(target.pathname.replace(/^\/wiki\//, ''));
         const apiUrl = `https://${target.hostname}/w/api.php?action=parse&page=${encodeURIComponent(pageSlug)}&prop=text|displaytitle&format=json&mobileformat=1`;
+        const wikiController = new AbortController();
+        const wikiTimer = setTimeout(() => wikiController.abort(), 5000);
         const wikiRes = await fetch(apiUrl, {
+          signal: wikiController.signal,
           headers: { 'User-Agent': 'ChromaTypeStudio/1.0 (https://chromatype-studio-2.ai.studio)' },
         });
+        clearTimeout(wikiTimer);
         if (wikiRes.ok) {
           const wikiData = (await wikiRes.json()) as {
             parse?: { displaytitle?: string; text?: { '*'?: string } };
@@ -553,7 +602,7 @@ async function startServer() {
               <style>
                 body{margin:0;padding:16px;background:#0B0E14;color:#E6EDF3;font-family:system-ui,sans-serif;line-height:1.6;}
                 a{color:#60A5FA;text-decoration:none;} a:hover{text-decoration:underline;}
-                img{max-width:100%;height:auto;border-radius:10px;margin:8px 0;}
+                img,video{max-width:100%;height:auto;border-radius:10px;margin:8px 0;}
                 table{max-width:100%;overflow-x:auto;display:block;border-collapse:collapse;}
                 td,th{border:1px solid rgba(255,255,255,0.12);padding:6px 8px;}
                 .mw-editsection,.navbox,.mbox-small{display:none;}
@@ -574,14 +623,14 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 14000);
+    const timeout = setTimeout(() => controller.abort(), 9000);
     const upstream = await fetch(targetStr, {
       signal: controller.signal,
       redirect: 'follow',
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,image/*,video/*,*/*;q=0.8',
+        Accept: 'text/html,application/xhtml+xml,image/*,video/*,audio/*,*/*;q=0.8',
         'Accept-Language': 'bn-BD,bn;q=0.9,en-US;q=0.8,en;q=0.7',
       },
     });
@@ -593,7 +642,11 @@ async function startServer() {
     if (
       contentType.startsWith('image/') ||
       contentType.startsWith('video/') ||
-      contentType.includes('application/pdf')
+      contentType.startsWith('audio/') ||
+      contentType.includes('application/pdf') ||
+      contentType.includes('application/zip') ||
+      contentType.includes('application/vnd.android.package-archive') ||
+      contentType.includes('application/octet-stream')
     ) {
       return {
         ok: true,
@@ -602,9 +655,11 @@ async function startServer() {
         contentType,
         directMediaKind: contentType.startsWith('video/')
           ? 'video'
-          : contentType.startsWith('image/')
-            ? 'image'
-            : 'file',
+          : contentType.startsWith('audio/')
+            ? 'audio'
+            : contentType.startsWith('image/')
+              ? 'image'
+              : 'file',
       };
     }
 
@@ -616,9 +671,13 @@ async function startServer() {
     // Fallback reader on HTTP 429 / 403 / 412
     if (upstream.status === 429 || upstream.status === 403 || upstream.status === 412) {
       try {
+        const jinaController = new AbortController();
+        const jinaTimer = setTimeout(() => jinaController.abort(), 7000);
         const jinaRes = await fetch(`https://r.jina.ai/${finalUrl}`, {
+          signal: jinaController.signal,
           headers: { 'User-Agent': 'ChromaTypeStudio/1.0' },
         });
+        clearTimeout(jinaTimer);
         if (jinaRes.ok) {
           const md = await jinaRes.text();
           if (
@@ -677,16 +736,17 @@ async function startServer() {
       const { finalUrl, contentType } = fetched;
 
       if (fetched.directMediaKind) {
+        const directName = guessMediaName(finalUrl, contentType);
         res.json({
           finalUrl,
-          title: guessMediaName(finalUrl, contentType),
+          title: directName,
           isDirectMedia: true,
           media: [
             {
               url: finalUrl,
               kind: fetched.directMediaKind,
-              label: guessMediaName(finalUrl, contentType),
-              filename: guessMediaName(finalUrl, contentType),
+              label: directName,
+              filename: directName,
             },
           ],
         });
@@ -707,32 +767,83 @@ async function startServer() {
       const title = (titleMatch?.[1] || new URL(finalUrl).hostname).replace(/\s+/g, ' ').trim();
 
       const seen = new Set<string>();
-      const media: Array<{ url: string; kind: 'image' | 'video' | 'file'; label: string; filename: string }> = [];
+      const media: Array<{
+        url: string;
+        kind: 'image' | 'video' | 'audio' | 'file';
+        label: string;
+        filename: string;
+      }> = [];
 
-      const pushMedia = (rawSrc: string | undefined, kind: 'image' | 'video' | 'file', label?: string) => {
+      const inferMimeForKind = (kind: 'image' | 'video' | 'audio' | 'file', u: string) => {
+        const lower = u.toLowerCase();
+        if (kind === 'video') return lower.includes('.webm') ? 'video/webm' : 'video/mp4';
+        if (kind === 'audio') return lower.includes('.wav') ? 'audio/wav' : 'audio/mpeg';
+        if (kind === 'file') {
+          if (lower.includes('.pdf')) return 'application/pdf';
+          if (lower.includes('.zip')) return 'application/zip';
+          if (lower.includes('.apk')) return 'application/vnd.android.package-archive';
+          return 'application/octet-stream';
+        }
+        if (lower.includes('.png')) return 'image/png';
+        if (lower.includes('.webp')) return 'image/webp';
+        return 'image/jpeg';
+      };
+
+      const pushMedia = (
+        rawSrc: string | undefined,
+        kind: 'image' | 'video' | 'audio' | 'file',
+        label?: string,
+      ) => {
         if (!rawSrc) return;
         const abs = resolveUrlSafe(rawSrc, finalUrl);
         if (!abs || seen.has(abs)) return;
-        if (/data:image\/svg|favicon\.ico|1x1\.|pixel\./i.test(abs)) return;
+        if (/favicon\.ico|1x1\.|pixel\./i.test(abs)) return;
         seen.add(abs);
-        const filename = guessMediaName(abs, kind === 'video' ? 'video/mp4' : 'image/jpeg');
+        const filename = guessMediaName(abs, inferMimeForKind(kind, abs));
         media.push({
           url: abs,
           kind,
-          label: (label || filename).slice(0, 48),
+          label: (label || filename).slice(0, 56),
           filename,
         });
       };
 
+      const ogVid = html.match(/<meta[^>]+property=["']og:video(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']/i);
+      if (ogVid?.[1]) pushMedia(ogVid[1], 'video', 'Featured Video');
+
+      const ogAud = html.match(/<meta[^>]+property=["']og:audio(?::secure_url|:url)?["'][^>]+content=["']([^"']+)["']/i);
+      if (ogAud?.[1]) pushMedia(ogAud[1], 'audio', 'Featured Audio');
+
       const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
       if (ogImg?.[1]) pushMedia(ogImg[1], 'image', 'Featured Image');
 
-      const ogVid = html.match(/<meta[^>]+property=["']og:video(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i);
-      if (ogVid?.[1]) pushMedia(ogVid[1], 'video', 'Featured Video');
+      // Scan <video>, <audio>, and <source> tags first so videos appear at top
+      const avRegex = /<(?:video|audio|source)\b[^>]*\b(?:src|data-src)=["']([^"']+)["'][^>]*>/gi;
+      let avMatch: RegExpExecArray | null;
+      while ((avMatch = avRegex.exec(html)) !== null && media.length < 40) {
+        const u = avMatch[1];
+        const tagLower = avMatch[0].toLowerCase();
+        const isAudio =
+          tagLower.startsWith('<audio') || /\.(mp3|m4a|wav|ogg|aac)(\?|$)/i.test(u) || tagLower.includes('audio/');
+        const isVideo =
+          !isAudio &&
+          (tagLower.startsWith('<video') || /\.(mp4|webm|mov|m4v|mkv)(\?|$)/i.test(u) || tagLower.includes('video/'));
+        pushMedia(u, isAudio ? 'audio' : isVideo ? 'video' : 'file', isAudio ? 'Audio' : isVideo ? 'Video' : 'Media');
+      }
 
+      // Scan direct MP4 / WebM / MP3 URLs embedded in JSON-LD or inline scripts
+      const rawMediaRegex = /(https?:\/\/[^"'\s<>\\]+\.(?:mp4|webm|mov|m4v|mp3|m4a|wav)(?:\?[^"'\s<>\\]*)?)/gi;
+      let rawMatch: RegExpExecArray | null;
+      while ((rawMatch = rawMediaRegex.exec(html)) !== null && media.length < 55) {
+        const u = rawMatch[1].replace(/\\u0026/gi, '&').replace(/\\\//g, '/');
+        const isAud = /\.(mp3|m4a|wav)(\?|$)/i.test(u);
+        pushMedia(u, isAud ? 'audio' : 'video', guessMediaName(u, isAud ? 'audio/mpeg' : 'video/mp4'));
+      }
+
+      // Scan <img> tags
       const imgRegex = /<img\b[^>]*>/gi;
       let imgTag: RegExpExecArray | null;
-      while ((imgTag = imgRegex.exec(html)) !== null && media.length < 48) {
+      while ((imgTag = imgRegex.exec(html)) !== null && media.length < 75) {
         const tag = imgTag[0];
         const srcMatch =
           tag.match(/\b(?:data-src|data-original|data-lazy-src|src)=["']([^"']+)["']/i);
@@ -742,24 +853,28 @@ async function startServer() {
         }
       }
 
-      const videoRegex = /<(?:video|source)\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
-      let vidMatch: RegExpExecArray | null;
-      while ((vidMatch = videoRegex.exec(html)) !== null && media.length < 60) {
-        const u = vidMatch[1];
-        const isVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(u) || vidMatch[0].toLowerCase().includes('video');
-        pushMedia(u, isVideo ? 'video' : 'image', isVideo ? 'Video' : 'Media');
-      }
+      // Scan <a download> and downloadable file/media links
+      const aRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      let aMatch: RegExpExecArray | null;
+      while ((aMatch = aRegex.exec(html)) !== null && media.length < 95) {
+        const fullTag = aMatch[0];
+        const href = aMatch[1];
+        const linkText = aMatch[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const hasDownloadAttr = /\bdownload\b/i.test(fullTag);
+        const isMediaOrFile =
+          /\.(?:jpg|jpeg|png|webp|gif|svg|mp4|webm|mov|m4v|mkv|mp3|m4a|wav|ogg|pdf|zip|rar|7z|apk|ttf|otf|woff2|docx?|xlsx?|txt|json)(?:\?|$)/i.test(
+            href,
+          );
+        if (!hasDownloadAttr && !isMediaOrFile) continue;
 
-      const fileLinkRegex = /<a\b[^>]*href=["']([^"']+\.(?:jpg|jpeg|png|webp|gif|mp4|webm|mov|pdf)(?:\?[^"']*)?)["'][^>]*>/gi;
-      let fileMatch: RegExpExecArray | null;
-      while ((fileMatch = fileLinkRegex.exec(html)) !== null && media.length < 70) {
-        const u = fileMatch[1];
-        const kind = /\.(mp4|webm|mov)/i.test(u)
+        const kind: 'image' | 'video' | 'audio' | 'file' = /\.(?:mp4|webm|mov|m4v|mkv)(\?|$)/i.test(href)
           ? 'video'
-          : /\.pdf/i.test(u)
-            ? 'file'
-            : 'image';
-        pushMedia(u, kind, guessMediaName(u, kind === 'video' ? 'video/mp4' : 'image/jpeg'));
+          : /\.(?:mp3|m4a|wav|ogg)(\?|$)/i.test(href)
+            ? 'audio'
+            : /\.(?:jpg|jpeg|png|webp|gif|svg)(\?|$)/i.test(href)
+              ? 'image'
+              : 'file';
+        pushMedia(href, kind, linkText || guessMediaName(href, inferMimeForKind(kind, href)));
       }
 
       res.json({
@@ -809,7 +924,21 @@ async function startServer() {
       if (fetched.directMediaKind === 'video') {
         const proxied = `/api/proxy-media?inline=1&url=${encodeURIComponent(finalUrl)}`;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.send(`<!doctype html><html><body style="margin:0;background:#07090D;display:flex;align-items:center;justify-content:center;min-height:100vh;"><video src="${proxied}" controls playsinline style="max-width:100%;max-height:100vh;" /></body></html>`);
+        res.send(`<!doctype html><html><body style="margin:0;background:#07090D;display:flex;align-items:center;justify-content:center;min-height:100vh;"><video src="${proxied}" controls playsinline autoplay style="max-width:100%;max-height:100vh;width:100%;" /></body></html>`);
+        return;
+      }
+
+      if (fetched.directMediaKind === 'audio') {
+        const proxied = `/api/proxy-media?inline=1&url=${encodeURIComponent(finalUrl)}`;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(`<!doctype html><html><body style="margin:0;background:#07090D;color:#fff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;"><audio src="${proxied}" controls autoplay style="width:100%;max-width:420px;" /></body></html>`);
+        return;
+      }
+
+      if (fetched.directMediaKind === 'file') {
+        const dlUrl = `/api/proxy-media?url=${encodeURIComponent(finalUrl)}`;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(`<!doctype html><html><body style="margin:0;background:#07090D;color:#E2E8F0;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;"><div><h3 style="margin:0 0 10px;color:#fff;">ডাউনলোডযোগ্য ফাইল</h3><a href="${dlUrl}" download style="display:inline-block;background:#FF5733;color:#fff;text-decoration:none;border-radius:999px;padding:10px 22px;font-weight:600;font-size:13px;">ডাউনলোড করুন</a></div></body></html>`);
         return;
       }
 
@@ -818,7 +947,9 @@ async function startServer() {
         .replace(/<script\b[\s\S]*?<\/script>/gi, '')
         .replace(/<meta[^>]+http-equiv=["']?(?:Content-Security-Policy|X-Frame-Options)[^>]*>/gi, '')
         .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-        .replace(/<img\b/gi, '<img referrerpolicy="no-referrer"');
+        .replace(/<img\b/gi, '<img referrerpolicy="no-referrer"')
+        .replace(/<video\b/gi, '<video controls playsinline preload="metadata"')
+        .replace(/<audio\b/gi, '<audio controls preload="metadata"');
 
       const visiblePlainText = html
         .replace(/<style\b[\s\S]*?<\/style>/gi, '')
@@ -842,11 +973,17 @@ async function startServer() {
 <base href="${finalUrl.replace(/"/g, '&quot;')}" />
 <style>
   html, body { max-width: 100%; overflow-x: hidden; }
-  img { cursor: pointer; max-width: 100%; height: auto; }
+  img, video { max-width: 100%; height: auto; }
+  img { cursor: pointer; }
+  video { background: #000; border-radius: 8px; }
 </style>
 <script>
 (function(){
   document.addEventListener('click', function(e) {
+    var vid = e.target && e.target.closest ? e.target.closest('video,audio') : null;
+    if (vid) {
+      return;
+    }
     var img = e.target && e.target.closest ? e.target.closest('img') : null;
     var anchor = e.target && e.target.closest ? e.target.closest('a') : null;
     if (anchor && anchor.href) {
@@ -856,7 +993,7 @@ async function startServer() {
       }
       e.preventDefault();
       var href = anchor.href;
-      if (/\\.(jpg|jpeg|png|webp|gif|mp4|webm|mov|pdf)(\\?|$)/i.test(href) || anchor.hasAttribute('download')) {
+      if (/\\.(jpg|jpeg|png|webp|gif|svg|mp4|webm|mov|m4v|mkv|mp3|m4a|wav|ogg|pdf|zip|rar|7z|apk)(\\?|$)/i.test(href) || anchor.hasAttribute('download')) {
         window.parent.postMessage({ type: 'ct-browse-download', url: href }, '*');
       } else {
         window.parent.postMessage({ type: 'ct-browse-navigate', url: href }, '*');
@@ -903,41 +1040,51 @@ async function startServer() {
       return;
     }
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    req.on('close', () => {
+      clearTimeout(timeout);
+      controller.abort();
+    });
+
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 25000);
+      const reqHeaders: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
+        Referer: `${target.protocol}//${target.hostname}/`,
+      };
+      if (typeof req.headers.range === 'string' && req.headers.range) {
+        reqHeaders.Range = req.headers.range;
+      }
+
       const upstream = await fetch(target.toString(), {
         signal: controller.signal,
         redirect: 'follow',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
-          Referer: `${target.protocol}//${target.hostname}/`,
-        },
+        headers: reqHeaders,
       });
       clearTimeout(timeout);
 
-      if (!upstream.ok) {
+      if (!upstream.ok && upstream.status !== 206) {
         res.status(upstream.status).json({ error: 'Media download failed.' });
         return;
       }
 
       const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const contentLen = upstream.headers.get('content-length');
+      const contentRange = upstream.headers.get('content-range');
+      const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
+
       const rawName =
         typeof req.query.filename === 'string' && req.query.filename.trim()
           ? req.query.filename.trim()
           : guessMediaName(upstream.url || target.toString(), contentType);
       const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
 
-      const arrBuf = await upstream.arrayBuffer();
-      if (arrBuf.byteLength > 40 * 1024 * 1024) {
-        res.status(413).json({ error: 'File too large (max 40MB).' });
-        return;
-      }
-      const buf = Buffer.from(arrBuf);
-
+      res.status(upstream.status === 206 ? 206 : 200);
       res.setHeader('Content-Type', contentType);
-      res.setHeader('Content-Length', String(buf.length));
+      if (contentLen) res.setHeader('Content-Length', contentLen);
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      res.setHeader('Accept-Ranges', acceptRanges);
       res.setHeader(
         'Content-Disposition',
         inline
@@ -945,10 +1092,24 @@ async function startServer() {
           : `attachment; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`,
       );
       res.setHeader('Cache-Control', 'public, max-age=300');
-      res.send(buf);
+
+      if (!upstream.body) {
+        res.end();
+        return;
+      }
+
+      const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      nodeStream.pipe(res);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Media proxy failed.';
-      res.status(502).json({ error: msg });
+      clearTimeout(timeout);
+      if (!res.headersSent) {
+        const msg = err instanceof Error ? err.message : 'Media proxy failed.';
+        res.status(502).json({ error: msg });
+      }
     }
   });
 
@@ -1330,9 +1491,8 @@ Requirements for fixedHtml, fixedCss, fixedJs:
         middlewareMode: true,
         hmr: false,
         watch: null,
-        ws: {
-          server: httpServer,
-        },
+        ws: false,
+        forwardConsole: false,
       },
       appType: 'spa',
     });

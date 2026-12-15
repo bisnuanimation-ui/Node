@@ -92,7 +92,7 @@ function mapDocToProfile(id: string, d: Record<string, unknown>): UserSubscripti
 
 export async function ensureUserTrialProfile(user: User): Promise<UserSubscriptionRecord> {
   if (!user.emailVerified || !user.email) {
-    throw new Error('Verified Google email is required.');
+    throw new Error('Please verify your email address before continuing.');
   }
   const path = `users/${user.uid}`;
   const docRef = doc(db, 'users', user.uid);

@@ -8,6 +8,16 @@ const mainActivityPath = path.resolve(javaPackageDir, 'MainActivity.java');
 const overlayServicePath = path.resolve(javaPackageDir, 'FloatingOverlayService.java');
 const downloadHelperPath = path.resolve(javaPackageDir, 'GalleryDownloadHelper.java');
 const jsBridgePath = path.resolve(javaPackageDir, 'ChromaTypeJsBridge.java');
+const filePathsXmlPath = path.resolve(root, 'android/app/src/main/res/xml/file_paths.xml');
+
+const filePathsXml = `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="my_images" path="." />
+    <external-files-path name="external_files" path="." />
+    <files-path name="files" path="." />
+    <cache-path name="shared_cache" path="." />
+</paths>
+`;
 
 const updatedManifest = `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -99,6 +109,7 @@ const galleryDownloadHelperJava = `package com.chromatypestudio.app;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -112,6 +123,7 @@ import android.webkit.DownloadListener;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.widget.Toast;
+import androidx.core.content.FileProvider;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -119,9 +131,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Locale;
 
 public final class GalleryDownloadHelper {
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final String MOBILE_UA =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36";
 
     private GalleryDownloadHelper() {}
 
@@ -133,18 +150,62 @@ public final class GalleryDownloadHelper {
         ).show());
     }
 
+    public static String detectMimeFromUrl(String url, String fallbackMime) {
+        if (url != null) {
+            String clean = url.toLowerCase(Locale.US);
+            int qIdx = clean.indexOf('?');
+            if (qIdx >= 0) clean = clean.substring(0, qIdx);
+            if (clean.endsWith(".mp4") || clean.endsWith(".m4v")) return "video/mp4";
+            if (clean.endsWith(".webm")) return "video/webm";
+            if (clean.endsWith(".mov")) return "video/quicktime";
+            if (clean.endsWith(".mkv")) return "video/x-matroska";
+            if (clean.endsWith(".mp3")) return "audio/mpeg";
+            if (clean.endsWith(".m4a")) return "audio/mp4";
+            if (clean.endsWith(".wav")) return "audio/wav";
+            if (clean.endsWith(".ogg")) return "audio/ogg";
+            if (clean.endsWith(".png")) return "image/png";
+            if (clean.endsWith(".webp")) return "image/webp";
+            if (clean.endsWith(".gif")) return "image/gif";
+            if (clean.endsWith(".svg")) return "image/svg+xml";
+            if (clean.endsWith(".jpg") || clean.endsWith(".jpeg")) return "image/jpeg";
+            if (clean.endsWith(".pdf")) return "application/pdf";
+            if (clean.endsWith(".zip")) return "application/zip";
+            if (clean.endsWith(".apk")) return "application/vnd.android.package-archive";
+        }
+        return (fallbackMime != null && !fallbackMime.trim().isEmpty())
+            ? fallbackMime.split(";")[0].trim()
+            : "application/octet-stream";
+    }
+
     public static String sanitizeFilename(String filename, String mimeType) {
-        String ext = ".mp4";
+        String ext = ".bin";
         if (mimeType != null) {
-            if (mimeType.contains("webm")) ext = ".webm";
-            else if (mimeType.contains("quicktime")) ext = ".mov";
-            else if (mimeType.contains("png")) ext = ".png";
-            else if (mimeType.contains("jpeg") || mimeType.contains("jpg")) ext = ".jpg";
+            String m = mimeType.toLowerCase(Locale.US);
+            if (m.contains("webm")) ext = ".webm";
+            else if (m.contains("quicktime")) ext = ".mov";
+            else if (m.startsWith("video/")) ext = ".mp4";
+            else if (m.contains("mpeg") || m.contains("mp3")) ext = ".mp3";
+            else if (m.contains("wav")) ext = ".wav";
+            else if (m.contains("ogg")) ext = ".ogg";
+            else if (m.startsWith("audio/")) ext = ".m4a";
+            else if (m.contains("png")) ext = ".png";
+            else if (m.contains("webp")) ext = ".webp";
+            else if (m.contains("gif")) ext = ".gif";
+            else if (m.contains("svg")) ext = ".svg";
+            else if (m.contains("jpeg") || m.contains("jpg") || m.startsWith("image/")) ext = ".jpg";
+            else if (m.contains("pdf")) ext = ".pdf";
+            else if (m.contains("zip")) ext = ".zip";
+            else if (m.contains("android.package-archive")) ext = ".apk";
         }
         if (filename == null || filename.trim().isEmpty()) {
             return "chromatypestudio-" + System.currentTimeMillis() + ext;
         }
         String cleaned = filename.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (cleaned.length() > 72) {
+            int dot = cleaned.lastIndexOf('.');
+            String fExt = dot > 0 ? cleaned.substring(dot) : ext;
+            cleaned = cleaned.substring(0, Math.min(56, cleaned.length())) + fExt;
+        }
         if (!cleaned.contains(".")) {
             cleaned = cleaned + ext;
         }
@@ -157,7 +218,9 @@ public final class GalleryDownloadHelper {
         String filename,
         String mimeType
     ) {
-        String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "video/mp4" : mimeType.trim();
+        String safeMime = (mimeType == null || mimeType.trim().isEmpty())
+            ? "application/octet-stream"
+            : mimeType.split(";")[0].trim();
         String safeName = sanitizeFilename(filename, safeMime);
         byte[] buffer = new byte[16384];
 
@@ -182,6 +245,12 @@ public final class GalleryDownloadHelper {
                         Environment.DIRECTORY_PICTURES + "/ChromaType"
                     );
                     collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                } else if (safeMime.startsWith("audio/")) {
+                    values.put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_MUSIC + "/ChromaType"
+                    );
+                    collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
                 } else {
                     values.put(
                         MediaStore.MediaColumns.RELATIVE_PATH,
@@ -192,7 +261,7 @@ public final class GalleryDownloadHelper {
 
                 Uri itemUri = resolver.insert(collection, values);
                 if (itemUri == null) {
-                    showToast(ctx, "গ্যালারিতে ফাইল তৈরি করা যায়নি", false);
+                    showToast(ctx, "ফোনে ফাইল তৈরি করা যায়নি", false);
                     return false;
                 }
 
@@ -216,7 +285,9 @@ public final class GalleryDownloadHelper {
                     ? Environment.DIRECTORY_PICTURES
                     : safeMime.startsWith("video/")
                         ? Environment.DIRECTORY_MOVIES
-                        : Environment.DIRECTORY_DOWNLOADS;
+                        : safeMime.startsWith("audio/")
+                            ? Environment.DIRECTORY_MUSIC
+                            : Environment.DIRECTORY_DOWNLOADS;
                 File dir = new File(
                     Environment.getExternalStoragePublicDirectory(baseDirType),
                     "ChromaType"
@@ -240,7 +311,7 @@ public final class GalleryDownloadHelper {
                 );
             }
 
-            showToast(ctx, "গ্যালারিতে সেভ হয়েছে: " + safeName, true);
+            showToast(ctx, "ফোনে সেভ হয়েছে: " + safeName, true);
             return true;
         } catch (Exception e) {
             showToast(ctx, "সেভ করতে সমস্যা: " + e.getMessage(), false);
@@ -265,6 +336,36 @@ public final class GalleryDownloadHelper {
         }
     }
 
+    private static HttpURLConnection openFollowingRedirects(String targetUrl) throws Exception {
+        String currentUrl = targetUrl;
+        HttpURLConnection conn = null;
+        for (int redirects = 0; redirects < 5; redirects++) {
+            URL url = new URL(currentUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", MOBILE_UA);
+            String cookie = CookieManager.getInstance().getCookie(currentUrl);
+            if (cookie != null && !cookie.isEmpty()) {
+                conn.setRequestProperty("Cookie", cookie);
+            }
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                || code == HttpURLConnection.HTTP_MOVED_PERM
+                || code == 307
+                || code == 308) {
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location == null || location.trim().isEmpty()) break;
+                currentUrl = new URL(url, location).toString();
+                continue;
+            }
+            break;
+        }
+        return conn;
+    }
+
     public static void downloadUrlAsync(
         final Context ctx,
         final String fileUrl,
@@ -287,42 +388,31 @@ public final class GalleryDownloadHelper {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
-                String currentUrl = trimmedUrl;
-                for (int redirects = 0; redirects < 4; redirects++) {
-                    URL url = new URL(currentUrl);
-                    conn = (HttpURLConnection) url.openConnection();
-                    conn.setConnectTimeout(20000);
-                    conn.setReadTimeout(60000);
-                    conn.setInstanceFollowRedirects(false);
-                    String cookie = CookieManager.getInstance().getCookie(currentUrl);
-                    if (cookie != null && !cookie.isEmpty()) {
-                        conn.setRequestProperty("Cookie", cookie);
-                    }
-                    int code = conn.getResponseCode();
-                    if (code == HttpURLConnection.HTTP_MOVED_TEMP
-                        || code == HttpURLConnection.HTTP_MOVED_PERM
-                        || code == 307
-                        || code == 308) {
-                        String location = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (location == null) break;
-                        currentUrl = location;
-                        continue;
-                    }
-                    break;
-                }
-
+                conn = openFollowingRedirects(trimmedUrl);
                 if (conn == null || conn.getResponseCode() >= 400) {
                     showToast(ctx, "সার্ভার থেকে ফাইল পাওয়া যায়নি", false);
                     return;
                 }
 
                 String serverMime = conn.getContentType();
-                String resolvedMime = (mimeType != null && !mimeType.isEmpty())
-                    ? mimeType
-                    : (serverMime != null && !serverMime.isEmpty() ? serverMime.split(";")[0].trim() : "video/mp4");
+                String cleanServerMime = (serverMime != null && !serverMime.isEmpty())
+                    ? serverMime.split(";")[0].trim()
+                    : null;
+                String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty())
+                    ? mimeType.split(";")[0].trim()
+                    : detectMimeFromUrl(trimmedUrl, cleanServerMime);
+                if ("application/octet-stream".equals(resolvedMime) && cleanServerMime != null) {
+                    resolvedMime = cleanServerMime;
+                }
+
+                String resolvedName = filename;
+                if (resolvedName == null || resolvedName.trim().isEmpty()) {
+                    String disp = conn.getHeaderField("Content-Disposition");
+                    resolvedName = URLUtil.guessFileName(trimmedUrl, disp, resolvedMime);
+                }
+
                 try (InputStream in = conn.getInputStream()) {
-                    saveStreamToGallery(ctx, in, filename, resolvedMime);
+                    saveStreamToGallery(ctx, in, resolvedName, resolvedMime);
                 }
             } catch (Exception e) {
                 showToast(ctx, "ডাউনলোড ব্যর্থ: " + e.getMessage(), false);
@@ -330,6 +420,126 @@ public final class GalleryDownloadHelper {
                 if (conn != null) {
                     conn.disconnect();
                 }
+            }
+        }).start();
+    }
+
+    public static void shareTextLink(final Context ctx, final String urlOrText, final String title) {
+        if (urlOrText == null || urlOrText.trim().isEmpty()) return;
+        MAIN_HANDLER.post(() -> {
+            try {
+                Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                sendIntent.setType("text/plain");
+                if (title != null && !title.trim().isEmpty()) {
+                    sendIntent.putExtra(Intent.EXTRA_SUBJECT, title.trim());
+                }
+                sendIntent.putExtra(Intent.EXTRA_TEXT, urlOrText.trim());
+                Intent chooser = Intent.createChooser(sendIntent, "শেয়ার করুন");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(chooser);
+            } catch (Exception e) {
+                showToast(ctx, "শেয়ার করা যায়নি", false);
+            }
+        });
+    }
+
+    public static void shareUrlOrFileAsync(
+        final Context ctx,
+        final String fileUrl,
+        final String filename,
+        final String mimeType
+    ) {
+        if (fileUrl == null || fileUrl.trim().isEmpty()) return;
+        final String trimmedUrl = fileUrl.trim();
+        if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
+            shareTextLink(ctx, trimmedUrl, filename);
+            return;
+        }
+
+        showToast(ctx, "শেয়ার করার জন্য ফাইল তৈরি হচ্ছে...", false);
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = openFollowingRedirects(trimmedUrl);
+                if (conn == null || conn.getResponseCode() >= 400) {
+                    shareTextLink(ctx, trimmedUrl, filename);
+                    return;
+                }
+
+                long contentLength = conn.getContentLengthLong();
+                if (contentLength > 35L * 1024L * 1024L) {
+                    shareTextLink(ctx, trimmedUrl, filename);
+                    return;
+                }
+
+                String serverMime = conn.getContentType();
+                String cleanServerMime = (serverMime != null && !serverMime.isEmpty())
+                    ? serverMime.split(";")[0].trim()
+                    : null;
+                String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty())
+                    ? mimeType.split(";")[0].trim()
+                    : detectMimeFromUrl(trimmedUrl, cleanServerMime);
+                if (resolvedMime.startsWith("text/html")) {
+                    shareTextLink(ctx, trimmedUrl, filename);
+                    return;
+                }
+
+                String resolvedName = (filename != null && !filename.trim().isEmpty())
+                    ? sanitizeFilename(filename, resolvedMime)
+                    : sanitizeFilename(
+                        URLUtil.guessFileName(trimmedUrl, conn.getHeaderField("Content-Disposition"), resolvedMime),
+                        resolvedMime
+                    );
+
+                File shareDir = new File(ctx.getCacheDir(), "shared");
+                if (!shareDir.exists()) shareDir.mkdirs();
+                File[] oldFiles = shareDir.listFiles();
+                if (oldFiles != null && oldFiles.length > 5) {
+                    Arrays.sort(oldFiles, Comparator.comparingLong(File::lastModified));
+                    for (int i = 0; i < oldFiles.length - 4; i++) {
+                        oldFiles[i].delete();
+                    }
+                }
+
+                File outFile = new File(shareDir, resolvedName);
+                long totalBytes = 0;
+                byte[] buffer = new byte[16384];
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream fos = new FileOutputStream(outFile)) {
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        totalBytes += read;
+                        if (totalBytes > 35L * 1024L * 1024L) {
+                            throw new IllegalStateException("too_large");
+                        }
+                        fos.write(buffer, 0, read);
+                    }
+                    fos.flush();
+                }
+
+                final Uri contentUri = FileProvider.getUriForFile(
+                    ctx.getApplicationContext(),
+                    ctx.getPackageName() + ".fileprovider",
+                    outFile
+                );
+                final String finalMime = resolvedMime;
+                MAIN_HANDLER.post(() -> {
+                    try {
+                        Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                        shareIntent.setType(finalMime);
+                        shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                        shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(shareIntent, "শেয়ার করুন");
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(chooser);
+                    } catch (Exception ex) {
+                        shareTextLink(ctx, trimmedUrl, resolvedName);
+                    }
+                });
+            } catch (Exception e) {
+                shareTextLink(ctx, trimmedUrl, filename);
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         }).start();
     }
@@ -374,13 +584,18 @@ import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -403,6 +618,13 @@ public class ChromaTypeJsBridge {
     public static final String KEY_CONNECTED_APPS = "connected_apps_json";
     public static final String KEY_ONLY_WHEN_CONNECTED = "overlay_only_when_connected";
     public static final String KEY_OVERLAY_PAUSED = "overlay_paused";
+
+    public static final String UNIVERSAL_MEDIA_SCAN_JS =
+        "(function(){var u=[];var seen={};function add(s){if(!s||typeof s!=='string')return;if(s.indexOf('//')===0)s=location.protocol+s;if(s.indexOf('http')!==0)return;if(!seen[s]){seen[s]=1;u.push(s);}}" +
+        "document.querySelectorAll('video,audio,source').forEach(function(el){add(el.currentSrc||el.src||el.getAttribute('data-src'));});" +
+        "document.querySelectorAll('img').forEach(function(el){add(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original'));});" +
+        "document.querySelectorAll('a[href]').forEach(function(a){var h=a.href||'';if(a.hasAttribute('download')||/\\.(mp4|webm|mov|m4v|mkv|mp3|m4a|wav|ogg|jpg|jpeg|png|webp|gif|pdf|zip|rar|7z|apk|docx?)(\\?|$)/i.test(h)){add(h);}});" +
+        "return JSON.stringify(u.slice(0,30));})();";
 
     private static final Set<String> KNOWN_VIDEO_EDITORS = new HashSet<>(Arrays.asList(
         "com.lemon.lvoverseas",
@@ -650,6 +872,44 @@ public class ChromaTypeJsBridge {
         return (context instanceof FloatingOverlayService) || (context instanceof Activity);
     }
 
+    public static void configureFastBrowserWebSettings(WebView webView) {
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        String ua = ws.getUserAgentString();
+        if (ua != null && ua.contains("; wv")) {
+            ws.setUserAgentString(ua.replace("; wv", ""));
+        }
+    }
+
+    public static boolean handleExternalOrSchemeUrl(Context ctx, String targetUrl) {
+        if (targetUrl == null) return false;
+        if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+            return false;
+        }
+        try {
+            Intent intent;
+            if (targetUrl.startsWith("intent://")) {
+                intent = Intent.parseUri(targetUrl, Intent.URI_INTENT_SCHEME);
+            } else {
+                intent = new Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+            return true;
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
     @JavascriptInterface
     public void openInAppBrowser(final String targetUrl) {
         if (targetUrl == null || targetUrl.trim().isEmpty()) return;
@@ -664,6 +924,9 @@ public class ChromaTypeJsBridge {
             if (act.isFinishing() || act.isDestroyed()) return;
 
             Dialog browserDialog = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            FrameLayout outerFrame = new FrameLayout(act);
+            outerFrame.setBackgroundColor(Color.parseColor("#07090D"));
+
             LinearLayout rootLayout = new LinearLayout(act);
             rootLayout.setOrientation(LinearLayout.VERTICAL);
             rootLayout.setBackgroundColor(Color.parseColor("#07090D"));
@@ -676,14 +939,15 @@ public class ChromaTypeJsBridge {
             topBar.setBackgroundColor(Color.parseColor("#11151F"));
 
             WebView webView = new WebView(act);
-            WebSettings ws = webView.getSettings();
-            ws.setJavaScriptEnabled(true);
-            ws.setDomStorageEnabled(true);
-            ws.setUseWideViewPort(true);
-            ws.setLoadWithOverviewMode(true);
+            configureFastBrowserWebSettings(webView);
             CookieManager.getInstance().setAcceptCookie(true);
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
             GalleryDownloadHelper.attachWebViewDownloadListener(act, webView);
+
+            ProgressBar progressBar = new ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal);
+            progressBar.setMax(100);
+            progressBar.setIndeterminate(false);
+            progressBar.getProgressDrawable().setColorFilter(Color.parseColor("#FF5733"), android.graphics.PorterDuff.Mode.SRC_IN);
 
             TextView backBtn = new TextView(act);
             backBtn.setText("←");
@@ -703,14 +967,24 @@ public class ChromaTypeJsBridge {
             urlLabel.setSingleLine(true);
             topBar.addView(urlLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            TextView sharePageBtn = new TextView(act);
+            sharePageBtn.setText("↗");
+            sharePageBtn.setTextColor(Color.parseColor("#60A5FA"));
+            sharePageBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            sharePageBtn.setPadding(pad, 0, pad, 0);
+            sharePageBtn.setOnClickListener(v -> {
+                String current = webView.getUrl() != null ? webView.getUrl() : url;
+                GalleryDownloadHelper.shareTextLink(act, current, webView.getTitle());
+            });
+            topBar.addView(sharePageBtn);
+
             TextView grabMediaBtn = new TextView(act);
             grabMediaBtn.setText("⬇");
             grabMediaBtn.setTextColor(Color.parseColor("#34D399"));
             grabMediaBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
             grabMediaBtn.setPadding(pad, 0, pad, 0);
             grabMediaBtn.setOnClickListener(v -> {
-                String scanJs = "(function(){var u=[];var seen={};document.querySelectorAll('img,video,source').forEach(function(el){var s=el.currentSrc||el.src||el.getAttribute('data-src');if(s&&s.indexOf('http')===0&&!seen[s]){seen[s]=1;u.push(s);}});return JSON.stringify(u.slice(0,25));})();";
-                webView.evaluateJavascript(scanJs, rawJson -> {
+                webView.evaluateJavascript(UNIVERSAL_MEDIA_SCAN_JS, rawJson -> {
                     try {
                         String cleaned = rawJson;
                         if (cleaned != null && cleaned.length() >= 2 && cleaned.charAt(0) == 34 && cleaned.charAt(cleaned.length() - 1) == 34) {
@@ -718,7 +992,7 @@ public class ChromaTypeJsBridge {
                         }
                         JSONArray arr = new JSONArray(cleaned == null ? "[]" : cleaned);
                         if (arr.length() == 0) {
-                            GalleryDownloadHelper.showToast(act, "এই পেজে ছবি/ভিডিও পাওয়া যায়নি", false);
+                            GalleryDownloadHelper.showToast(act, "এই পেজে ছবি/ভিডিও/ফাইল পাওয়া যায়নি", false);
                             return;
                         }
                         String[] labels = new String[arr.length()];
@@ -730,12 +1004,24 @@ public class ChromaTypeJsBridge {
                             labels[i] = (i + 1) + ". " + (tail.isEmpty() ? urls[i] : tail);
                         }
                         new AlertDialog.Builder(act)
-                            .setTitle("ডাউনলোড করুন (গ্যালারি)")
+                            .setTitle("ডাউনলোড বা শেয়ার করুন")
                             .setItems(labels, (d, idx) -> {
                                 String chosen = urls[idx];
-                                String lower = chosen.toLowerCase(java.util.Locale.US);
-                                String mime = (lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mov")) ? "video/mp4" : "image/jpeg";
-                                GalleryDownloadHelper.downloadUrlAsync(act, chosen, null, mime);
+                                String mime = GalleryDownloadHelper.detectMimeFromUrl(chosen, null);
+                                new AlertDialog.Builder(act)
+                                    .setTitle(labels[idx])
+                                    .setItems(
+                                        new String[] { "ফোনে ডাউনলোড করুন", "অন্য অ্যাপে শেয়ার করুন" },
+                                        (d2, actionIdx) -> {
+                                            if (actionIdx == 0) {
+                                                GalleryDownloadHelper.downloadUrlAsync(act, chosen, null, mime);
+                                            } else {
+                                                GalleryDownloadHelper.shareUrlOrFileAsync(act, chosen, null, mime);
+                                            }
+                                        }
+                                    )
+                                    .setNegativeButton("বাতিল", null)
+                                    .show();
                             })
                             .setNegativeButton("বন্ধ করুন", null)
                             .show();
@@ -754,10 +1040,48 @@ public class ChromaTypeJsBridge {
             closeBtn.setOnClickListener(v -> browserDialog.dismiss());
             topBar.addView(closeBtn);
 
+            final FrameLayout fullscreenHolder = new FrameLayout(act);
+            fullscreenHolder.setBackgroundColor(Color.BLACK);
+            fullscreenHolder.setVisibility(View.GONE);
+            final WebChromeClient.CustomViewCallback[] customCallback = new WebChromeClient.CustomViewCallback[1];
+
+            webView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public void onProgressChanged(WebView view, int newProgress) {
+                    progressBar.setProgress(newProgress);
+                    progressBar.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
+                }
+
+                @Override
+                public void onShowCustomView(View view, CustomViewCallback callback) {
+                    fullscreenHolder.removeAllViews();
+                    fullscreenHolder.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    fullscreenHolder.setVisibility(View.VISIBLE);
+                    customCallback[0] = callback;
+                }
+
+                @Override
+                public void onHideCustomView() {
+                    fullscreenHolder.removeAllViews();
+                    fullscreenHolder.setVisibility(View.GONE);
+                    if (customCallback[0] != null) {
+                        customCallback[0].onCustomViewHidden();
+                        customCallback[0] = null;
+                    }
+                }
+            });
+
             webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    String target = request != null && request.getUrl() != null ? request.getUrl().toString() : "";
+                    return handleExternalOrSchemeUrl(act, target);
+                }
+
                 @Override
                 public void onPageFinished(WebView view, String loadedUrl) {
                     if (loadedUrl != null) urlLabel.setText(loadedUrl);
+                    progressBar.setVisibility(View.GONE);
                 }
             });
 
@@ -765,9 +1089,21 @@ public class ChromaTypeJsBridge {
                 WebView.HitTestResult hit = webView.getHitTestResult();
                 if (hit != null && hit.getExtra() != null &&
                     (hit.getType() == WebView.HitTestResult.IMAGE_TYPE ||
-                     hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) {
-                    String imgUrl = hit.getExtra();
-                    GalleryDownloadHelper.downloadUrlAsync(act, imgUrl, null, "image/jpeg");
+                     hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                     hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE)) {
+                    String hitUrl = hit.getExtra();
+                    String mime = GalleryDownloadHelper.detectMimeFromUrl(hitUrl, hit.getType() == WebView.HitTestResult.IMAGE_TYPE ? "image/jpeg" : null);
+                    new AlertDialog.Builder(act)
+                        .setTitle("ফাইল / মিডিয়া")
+                        .setItems(
+                            new String[] { "ডাউনলোড করুন", "শেয়ার করুন" },
+                            (d, idx) -> {
+                                if (idx == 0) GalleryDownloadHelper.downloadUrlAsync(act, hitUrl, null, mime);
+                                else GalleryDownloadHelper.shareUrlOrFileAsync(act, hitUrl, null, mime);
+                            }
+                        )
+                        .setNegativeButton("বাতিল", null)
+                        .show();
                     return true;
                 }
                 return false;
@@ -775,6 +1111,10 @@ public class ChromaTypeJsBridge {
 
             browserDialog.setOnKeyListener((d, keyCode, event) -> {
                 if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                    if (fullscreenHolder.getVisibility() == View.VISIBLE && customCallback[0] != null) {
+                        customCallback[0].onCustomViewHidden();
+                        return true;
+                    }
                     if (webView.canGoBack()) {
                         webView.goBack();
                         return true;
@@ -785,9 +1125,14 @@ public class ChromaTypeJsBridge {
 
             webView.loadUrl(url);
             rootLayout.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            int pbHeight = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3, act.getResources().getDisplayMetrics()));
+            rootLayout.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, pbHeight));
             rootLayout.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-            browserDialog.setContentView(rootLayout);
+            outerFrame.addView(rootLayout, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            outerFrame.addView(fullscreenHolder, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            browserDialog.setContentView(outerFrame);
             browserDialog.setOnDismissListener(d -> webView.destroy());
             browserDialog.show();
         });
@@ -860,6 +1205,11 @@ public class ChromaTypeJsBridge {
         GalleryDownloadHelper.downloadUrlAsync(context, fileUrl, filename, mimeType);
         return true;
     }
+
+    @JavascriptInterface
+    public void shareMediaUrl(String fileUrl, String filename, String mimeType) {
+        GalleryDownloadHelper.shareUrlOrFileAsync(context, fileUrl, filename, mimeType);
+    }
 }
 `;
 
@@ -895,6 +1245,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -902,6 +1253,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.InputStream;
@@ -933,6 +1285,7 @@ public class FloatingOverlayService extends Service {
     private LinearLayout miniBrowserContainer;
     private WebView miniBrowserWebView;
     private TextView miniBrowserUrlLabel;
+    private ProgressBar miniBrowserProgress;
     private ScrollView miniMediaScroll;
     private LinearLayout miniMediaList;
     private TextView miniStatusLabel;
@@ -1375,6 +1728,15 @@ public class FloatingOverlayService extends Service {
         miniBrowserUrlLabel.setPadding(dp(6), 0, dp(6), 0);
         browserBar.addView(miniBrowserUrlLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        TextView bShareBtn = createHeaderIconBtn("↗", Color.parseColor("#60A5FA"));
+        bShareBtn.setOnClickListener(v -> {
+            String curUrl = miniBrowserWebView != null && miniBrowserWebView.getUrl() != null
+                ? miniBrowserWebView.getUrl()
+                : (miniBrowserUrlLabel != null ? miniBrowserUrlLabel.getText().toString() : "");
+            GalleryDownloadHelper.shareTextLink(FloatingOverlayService.this, curUrl, null);
+        });
+        browserBar.addView(bShareBtn);
+
         TextView bSaveBtn = createHeaderIconBtn("⬇", Color.parseColor("#34D399"));
         bSaveBtn.setOnClickListener(v -> scanAndShowMiniMediaList());
         browserBar.addView(bSaveBtn);
@@ -1385,6 +1747,12 @@ public class FloatingOverlayService extends Service {
 
         miniBrowserContainer.addView(browserBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
 
+        miniBrowserProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        miniBrowserProgress.setMax(100);
+        miniBrowserProgress.setVisibility(View.GONE);
+        miniBrowserProgress.getProgressDrawable().setColorFilter(Color.parseColor("#FF5733"), android.graphics.PorterDuff.Mode.SRC_IN);
+        miniBrowserContainer.addView(miniBrowserProgress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+
         miniMediaScroll = new ScrollView(this);
         miniMediaScroll.setBackgroundColor(Color.parseColor("#FF0E131B"));
         miniMediaScroll.setVisibility(View.GONE);
@@ -1392,22 +1760,36 @@ public class FloatingOverlayService extends Service {
         miniMediaList.setOrientation(LinearLayout.VERTICAL);
         miniMediaList.setPadding(dp(10), dp(8), dp(10), dp(8));
         miniMediaScroll.addView(miniMediaList);
-        miniBrowserContainer.addView(miniMediaScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)));
+        miniBrowserContainer.addView(miniMediaScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
 
         miniBrowserWebView = new WebView(this);
-        WebSettings bws = miniBrowserWebView.getSettings();
-        bws.setJavaScriptEnabled(true);
-        bws.setDomStorageEnabled(true);
-        bws.setUseWideViewPort(true);
-        bws.setLoadWithOverviewMode(true);
+        ChromaTypeJsBridge.configureFastBrowserWebSettings(miniBrowserWebView);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(miniBrowserWebView, true);
         GalleryDownloadHelper.attachWebViewDownloadListener(this, miniBrowserWebView);
+        miniBrowserWebView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (miniBrowserProgress != null) {
+                    miniBrowserProgress.setProgress(newProgress);
+                    miniBrowserProgress.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
+                }
+            }
+        });
         miniBrowserWebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String target = request != null && request.getUrl() != null ? request.getUrl().toString() : "";
+                return ChromaTypeJsBridge.handleExternalOrSchemeUrl(FloatingOverlayService.this, target);
+            }
+
             @Override
             public void onPageFinished(WebView view, String loadedUrl) {
                 if (miniBrowserUrlLabel != null && loadedUrl != null) {
                     miniBrowserUrlLabel.setText(loadedUrl);
+                }
+                if (miniBrowserProgress != null) {
+                    miniBrowserProgress.setVisibility(View.GONE);
                 }
             }
         });
@@ -1416,7 +1798,8 @@ public class FloatingOverlayService extends Service {
             if (hit != null && hit.getExtra() != null &&
                 (hit.getType() == WebView.HitTestResult.IMAGE_TYPE ||
                  hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) {
-                GalleryDownloadHelper.downloadUrlAsync(FloatingOverlayService.this, hit.getExtra(), null, "image/jpeg");
+                String mime = GalleryDownloadHelper.detectMimeFromUrl(hit.getExtra(), "image/jpeg");
+                GalleryDownloadHelper.downloadUrlAsync(FloatingOverlayService.this, hit.getExtra(), null, mime);
                 return true;
             }
             return false;
@@ -1650,8 +2033,7 @@ public class FloatingOverlayService extends Service {
 
     private void scanAndShowMiniMediaList() {
         if (miniBrowserWebView == null || miniMediaScroll == null || miniMediaList == null) return;
-        String scanJs = "(function(){var u=[];var seen={};document.querySelectorAll('img,video,source').forEach(function(el){var s=el.currentSrc||el.src||el.getAttribute('data-src');if(s&&s.indexOf('http')===0&&!seen[s]){seen[s]=1;u.push(s);}});return JSON.stringify(u.slice(0,20));})();";
-        miniBrowserWebView.evaluateJavascript(scanJs, rawJson -> {
+        miniBrowserWebView.evaluateJavascript(ChromaTypeJsBridge.UNIVERSAL_MEDIA_SCAN_JS, rawJson -> {
             try {
                 String cleaned = rawJson;
                 if (cleaned != null && cleaned.length() >= 2 && cleaned.charAt(0) == 34 && cleaned.charAt(cleaned.length() - 1) == 34) {
@@ -1659,27 +2041,51 @@ public class FloatingOverlayService extends Service {
                 }
                 JSONArray arr = new JSONArray(cleaned == null ? "[]" : cleaned);
                 if (arr.length() == 0) {
-                    GalleryDownloadHelper.showToast(FloatingOverlayService.this, "এই পেজে ছবি/ভিডিও পাওয়া যায়নি", false);
+                    GalleryDownloadHelper.showToast(FloatingOverlayService.this, "এই পেজে ছবি/ভিডিও/ফাইল পাওয়া যায়নি", false);
                     return;
                 }
                 miniMediaList.removeAllViews();
                 for (int i = 0; i < arr.length(); i++) {
                     final String mediaUrl = arr.getString(i);
+                    final String mime = GalleryDownloadHelper.detectMimeFromUrl(mediaUrl, null);
                     String tail = mediaUrl.substring(mediaUrl.lastIndexOf('/') + 1);
                     if (tail.contains("?")) tail = tail.substring(0, tail.indexOf('?'));
-                    TextView row = new TextView(FloatingOverlayService.this);
-                    row.setText("⬇  " + (i + 1) + ". " + (tail.isEmpty() ? mediaUrl : tail));
-                    row.setTextColor(Color.parseColor("#34D399"));
-                    row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                    row.setSingleLine(true);
-                    row.setPadding(dp(6), dp(8), dp(6), dp(8));
-                    row.setOnClickListener(v -> {
-                        String lower = mediaUrl.toLowerCase(java.util.Locale.US);
-                        String mime = (lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mov")) ? "video/mp4" : "image/jpeg";
+
+                    LinearLayout rowBox = new LinearLayout(FloatingOverlayService.this);
+                    rowBox.setOrientation(LinearLayout.HORIZONTAL);
+                    rowBox.setGravity(Gravity.CENTER_VERTICAL);
+                    rowBox.setPadding(dp(4), dp(6), dp(4), dp(6));
+
+                    TextView labelView = new TextView(FloatingOverlayService.this);
+                    labelView.setText((i + 1) + ". " + (tail.isEmpty() ? mediaUrl : tail));
+                    labelView.setTextColor(Color.parseColor("#E2E8F0"));
+                    labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                    labelView.setSingleLine(true);
+                    rowBox.addView(labelView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    TextView dlBtn = new TextView(FloatingOverlayService.this);
+                    dlBtn.setText("⬇ সেভ");
+                    dlBtn.setTextColor(Color.parseColor("#34D399"));
+                    dlBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                    dlBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+                    dlBtn.setOnClickListener(v -> {
                         GalleryDownloadHelper.downloadUrlAsync(FloatingOverlayService.this, mediaUrl, null, mime);
                         miniMediaScroll.setVisibility(View.GONE);
                     });
-                    miniMediaList.addView(row);
+                    rowBox.addView(dlBtn);
+
+                    TextView shBtn = new TextView(FloatingOverlayService.this);
+                    shBtn.setText("↗ শেয়ার");
+                    shBtn.setTextColor(Color.parseColor("#60A5FA"));
+                    shBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                    shBtn.setPadding(dp(8), dp(4), dp(4), dp(4));
+                    shBtn.setOnClickListener(v -> {
+                        GalleryDownloadHelper.shareUrlOrFileAsync(FloatingOverlayService.this, mediaUrl, null, mime);
+                        miniMediaScroll.setVisibility(View.GONE);
+                    });
+                    rowBox.addView(shBtn);
+
+                    miniMediaList.addView(rowBox);
                 }
                 miniMediaScroll.setVisibility(View.VISIBLE);
             } catch (Exception e) {
@@ -2007,6 +2413,8 @@ public class MainActivity extends BridgeActivity {
 `;
 
 fs.mkdirSync(javaPackageDir, { recursive: true });
+fs.mkdirSync(path.dirname(filePathsXmlPath), { recursive: true });
+fs.writeFileSync(filePathsXmlPath, filePathsXml, 'utf8');
 fs.writeFileSync(androidManifestPath, updatedManifest, 'utf8');
 fs.writeFileSync(downloadHelperPath, galleryDownloadHelperJava, 'utf8');
 fs.writeFileSync(jsBridgePath, chromaTypeJsBridgeJava, 'utf8');

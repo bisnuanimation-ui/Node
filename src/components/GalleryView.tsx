@@ -155,6 +155,7 @@ export function GalleryView({
 }: GalleryViewProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [switchingAccount, setSwitchingAccount] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
 
   const active = isSubscriptionActive(profile ?? null, userEmail);
   const planTitle = profile
@@ -182,10 +183,22 @@ export function GalleryView({
   const handleDirectGoogleSwitch = async () => {
     if (!onSwitchGoogleAccount) return;
     setSwitchingAccount(true);
+    setSwitchError(null);
     try {
       await onSwitchGoogleAccount();
-    } catch {
-      // ignore cancelled popup
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = window.location?.hostname || 'এই ডোমেইন';
+        setSwitchError(
+          `"${host}" ডোমেইনটি Firebase Console → Authentication → Settings → Authorized domains-এ যুক্ত করুন।`,
+        );
+      } else if (code !== 'auth/popup-closed-by-user') {
+        setSwitchError(err instanceof Error ? err.message : 'Google অ্যাকাউন্ট পরিবর্তন করা যায়নি।');
+      }
     } finally {
       setSwitchingAccount(false);
     }
@@ -304,6 +317,12 @@ export function GalleryView({
               </button>
             )}
           </div>
+
+          {switchError && (
+            <p className="rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-200">
+              {switchError}
+            </p>
+          )}
         </section>
       )}
 

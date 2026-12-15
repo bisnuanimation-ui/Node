@@ -5,12 +5,13 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Film,
+  FileText,
   Globe,
-  Image as ImageIcon,
   Loader2,
+  Music,
   RefreshCw,
   Search,
+  Share2,
   Smartphone,
   X,
 } from 'lucide-react';
@@ -28,7 +29,7 @@ interface SearchResultItem {
 
 interface ExtractedMediaItem {
   url: string;
-  kind: 'image' | 'video' | 'file';
+  kind: 'image' | 'video' | 'audio' | 'file';
   label: string;
   filename: string;
 }
@@ -61,6 +62,26 @@ function normalizeAsUrlIfDomain(input: string): string | null {
   return null;
 }
 
+function guessMimeFromNameOrUrl(
+  nameOrUrl: string,
+  kind?: ExtractedMediaItem['kind'],
+): string {
+  const lower = nameOrUrl.toLowerCase();
+  if (/\.webm(\?|$)/.test(lower)) return 'video/webm';
+  if (/\.mov(\?|$)/.test(lower)) return 'video/quicktime';
+  if (/\.(mp4|m4v|mkv)(\?|$)/.test(lower) || kind === 'video') return 'video/mp4';
+  if (/\.mp3(\?|$)/.test(lower)) return 'audio/mpeg';
+  if (/\.(m4a|wav|ogg|aac)(\?|$)/.test(lower) || kind === 'audio') return 'audio/mp4';
+  if (/\.png(\?|$)/.test(lower)) return 'image/png';
+  if (/\.webp(\?|$)/.test(lower)) return 'image/webp';
+  if (/\.gif(\?|$)/.test(lower)) return 'image/gif';
+  if (/\.pdf(\?|$)/.test(lower)) return 'application/pdf';
+  if (/\.zip(\?|$)/.test(lower)) return 'application/zip';
+  if (/\.apk(\?|$)/.test(lower)) return 'application/vnd.android.package-archive';
+  if (kind === 'file') return 'application/octet-stream';
+  return 'image/jpeg';
+}
+
 export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProps) {
   const nativeBridge = getAndroidNativeBridge();
   const isNative = Boolean(nativeBridge?.isNativeAndroid?.());
@@ -81,6 +102,11 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
   const [extractLoading, setExtractLoading] = useState(false);
   const [extractedMedia, setExtractedMedia] = useState<ExtractedMediaItem[]>([]);
   const [downloadToast, setDownloadToast] = useState<string | null>(null);
+
+  const showActionToast = useCallback((msg: string) => {
+    setDownloadToast(msg);
+    setTimeout(() => setDownloadToast(null), 3200);
+  }, []);
 
   const loadBrowserExtract = async (urlToLoad: string) => {
     setExtractLoading(true);
@@ -140,26 +166,24 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
     void loadBrowserExtract(targetUrl);
   };
 
-  const triggerMediaDownload = async (mediaUrl: string, customFilename?: string) => {
+  const triggerMediaDownload = async (
+    mediaUrl: string,
+    customFilename?: string,
+    kind?: ExtractedMediaItem['kind'],
+  ) => {
     const filename =
       customFilename ||
       mediaUrl.split('/').pop()?.split('?')[0]?.replace(/[^a-zA-Z0-9._-]/g, '_') ||
-      `chromatype-${Date.now()}.jpg`;
+      `chromatype-${Date.now()}${kind === 'video' ? '.mp4' : '.jpg'}`;
     const proxyPath = `/api/proxy-media?url=${encodeURIComponent(mediaUrl)}&filename=${encodeURIComponent(filename)}`;
     const absProxyUrl = apiUrl(proxyPath);
-
-    const mimeGuess = /\.(mp4|webm|mov)(\?|$)/i.test(filename)
-      ? 'video/mp4'
-      : /\.pdf(\?|$)/i.test(filename)
-        ? 'application/pdf'
-        : 'image/jpeg';
+    const mimeGuess = guessMimeFromNameOrUrl(filename, kind);
 
     if (nativeBridge && typeof nativeBridge.downloadUrlToGallery === 'function') {
       nativeBridge.downloadUrlToGallery(absProxyUrl, filename, mimeGuess);
-      setDownloadToast(
-        lang === 'bn' ? `গ্যালারিতে সেভ হচ্ছে: ${filename}` : `Saving to Gallery: ${filename}`,
+      showActionToast(
+        lang === 'bn' ? `ফোন স্টোরেজে সেভ হচ্ছে: ${filename}` : `Saving to Phone: ${filename}`,
       );
-      setTimeout(() => setDownloadToast(null), 3200);
       return;
     }
 
@@ -170,10 +194,51 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setDownloadToast(
+    showActionToast(
       lang === 'bn' ? `ডাউনলোড শুরু হয়েছে: ${filename}` : `Downloading: ${filename}`,
     );
-    setTimeout(() => setDownloadToast(null), 3200);
+  };
+
+  const triggerMediaShare = async (
+    mediaUrl: string,
+    customFilename?: string,
+    kind?: ExtractedMediaItem['kind'],
+  ) => {
+    const filename =
+      customFilename ||
+      mediaUrl.split('/').pop()?.split('?')[0]?.replace(/[^a-zA-Z0-9._-]/g, '_') ||
+      `chromatype-${Date.now()}${kind === 'video' ? '.mp4' : '.jpg'}`;
+    const mimeGuess = guessMimeFromNameOrUrl(filename, kind);
+    const absProxyUrl = apiUrl(
+      `/api/proxy-media?url=${encodeURIComponent(mediaUrl)}&filename=${encodeURIComponent(filename)}`,
+    );
+
+    if (nativeBridge && typeof nativeBridge.shareMediaUrl === 'function') {
+      nativeBridge.shareMediaUrl(absProxyUrl, filename, mimeGuess);
+      showActionToast(
+        lang === 'bn' ? `ফোন শেয়ার অপশন খুলছে: ${filename}` : `Opening Share Sheet: ${filename}`,
+      );
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: filename,
+          url: mediaUrl,
+        });
+        return;
+      } catch {
+        // User cancelled or share unavailable — fall through to clipboard
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(mediaUrl);
+      showActionToast(lang === 'bn' ? 'লিঙ্ক কপি হয়েছে (শেয়ারের জন্য প্রস্তুত)' : 'Link copied for sharing');
+    } catch {
+      showActionToast(lang === 'bn' ? 'শেয়ার করা যায়নি' : 'Share unavailable');
+    }
   };
 
   useEffect(() => {
@@ -264,13 +329,13 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
     [lang],
   );
 
-  // Automatic search-as-you-type when typing a word
+  // Fast automatic search-as-you-type when typing a word
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2 || browserUrl || normalizeAsUrlIfDomain(trimmed)) return;
     const timer = setTimeout(() => {
       void runSearch(trimmed, true);
-    }, 550);
+    }, 280);
     return () => clearTimeout(timer);
   }, [query, browserUrl, runSearch]);
 
@@ -306,7 +371,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
-              lang === 'bn' ? 'সার্চ করুন বা ওয়েবসাইট লিংক লিখুন...' : 'Search or enter URL...'
+              lang === 'bn' ? 'দ্রুত সার্চ করুন বা ওয়েবসাইট লিংক লিখুন...' : 'Fast search or enter URL...'
             }
             className="min-h-[38px] w-full bg-transparent text-sm text-white placeholder-[#6E7681] focus:outline-none"
           />
@@ -343,7 +408,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                   }
                 }}
                 aria-label="Back"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-white hover:border-white/25"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-white hover:border-white/25"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
               </button>
@@ -355,22 +420,22 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                   void loadBrowserExtract(browserUrl);
                 }}
                 aria-label="Reload"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#C9D1D9] hover:text-white"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-[#C9D1D9] hover:text-white"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${extractLoading ? 'animate-spin' : ''}`} />
               </button>
 
-              <div className="min-w-0 flex-1 truncate rounded-full border border-white/[0.07] bg-black/30 px-3 py-1 text-[11px] text-[#C9D1D9]">
+              <div className="min-w-0 flex-1 truncate rounded-xl border border-white/[0.07] bg-black/30 px-3 py-1 text-[11px] text-[#C9D1D9]">
                 {browserTitle || browserUrl}
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <div className="glass-pill flex items-center gap-0.5 rounded-full p-0.5">
+              <div className="glass-pill flex items-center gap-0.5 rounded-xl p-0.5">
                 <button
                   type="button"
                   onClick={() => setBrowserTab('page')}
-                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-medium transition-colors ${
+                  className={`min-h-[28px] rounded-lg px-2.5 text-[11px] font-medium transition-colors ${
                     browserTab === 'page' ? 'bg-white text-[#07090D]' : 'text-[#9DA7B3]'
                   }`}
                 >
@@ -379,7 +444,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                 <button
                   type="button"
                   onClick={() => setBrowserTab('media')}
-                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-medium transition-colors ${
+                  className={`min-h-[28px] rounded-lg px-2.5 text-[11px] font-medium transition-colors ${
                     browserTab === 'media' ? 'bg-white text-[#07090D]' : 'text-[#9DA7B3]'
                   }`}
                 >
@@ -391,12 +456,21 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                 </button>
               </div>
 
+              <button
+                type="button"
+                onClick={() => void triggerMediaShare(browserUrl, browserTitle || 'link')}
+                title={lang === 'bn' ? 'শেয়ার করুন' : 'Share'}
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] text-sky-400 hover:border-white/25"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+              </button>
+
               {isNative ? (
                 <button
                   type="button"
                   onClick={() => nativeBridge?.openInAppBrowser?.(browserUrl)}
                   title={lang === 'bn' ? 'পূর্ণ ইন-অ্যাপ ব্রাউজার' : 'Full Native Browser'}
-                  className="inline-flex h-8 items-center gap-1 rounded-full bg-[#FF5733] px-2.5 text-[11px] font-semibold text-white"
+                  className="inline-flex h-8 items-center gap-1 rounded-xl bg-[#FF5733] px-2.5 text-[11px] font-semibold text-white"
                 >
                   <Smartphone className="h-3 w-3" />
                   <span className="hidden sm:inline">{lang === 'bn' ? 'নেটিভ' : 'Native'}</span>
@@ -407,7 +481,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                   target="_blank"
                   rel="noopener noreferrer"
                   title={lang === 'bn' ? 'মূল সাইটে খুলুন' : 'Open Full Site'}
-                  className="inline-flex h-8 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2.5 text-[11px] font-medium text-white hover:border-white/25"
+                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-white/10 bg-white/[0.06] px-2.5 text-[11px] font-medium text-white hover:border-white/25"
                 >
                   <ExternalLink className="h-3 w-3" />
                   <span className="hidden sm:inline">{lang === 'bn' ? 'খুলুন' : 'Open'}</span>
@@ -421,7 +495,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                   setBrowserHistory([]);
                 }}
                 aria-label="Close browser"
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-[#9DA7B3] hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-[#9DA7B3] hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -456,20 +530,20 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
               {extractLoading ? (
                 <div className="flex items-center justify-center py-12 text-xs text-[#8B949E] gap-2">
                   <Loader2 className="h-4 w-4 animate-spin text-[#FF5733]" />
-                  <span>{lang === 'bn' ? 'ফটো ও ভিডিও খোঁজা হচ্ছে...' : 'Scanning media...'}</span>
+                  <span>{lang === 'bn' ? 'ভিডিও, ছবি ও ফাইল খোঁজা হচ্ছে...' : 'Scanning media & files...'}</span>
                 </div>
               ) : extractedMedia.length === 0 ? (
                 <div className="py-10 text-center text-xs text-[#8B949E] space-y-2">
                   <p>
                     {lang === 'bn'
-                      ? 'এই পেজে কোনো সরাসরি ফটো বা ভিডিও পাওয়া যায়নি।'
-                      : 'No downloadable images or videos found on this page.'}
+                      ? 'এই পেজে কোনো সরাসরি ফটো, ভিডিও বা ডাউনলোড ফাইল পাওয়া যায়নি।'
+                      : 'No downloadable images, videos, or files found on this page.'}
                   </p>
                   {isNative && (
                     <button
                       type="button"
                       onClick={() => nativeBridge?.openInAppBrowser?.(browserUrl)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#07090D]"
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#07090D]"
                     >
                       <Smartphone className="h-3.5 w-3.5" />
                       <span>
@@ -479,39 +553,76 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                   )}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                  {extractedMedia.map((item) => (
-                    <div
-                      key={item.url}
-                      className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0E14] flex flex-col"
-                    >
-                      <div className="relative h-28 bg-[#05070A] flex items-center justify-center overflow-hidden">
-                        {item.kind === 'image' ? (
-                          <img
-                            src={apiUrl(`/api/proxy-media?inline=1&url=${encodeURIComponent(item.url)}`)}
-                            alt={item.label}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        ) : item.kind === 'video' ? (
-                          <Film className="h-6 w-6 text-[#FF5733]" />
-                        ) : (
-                          <ImageIcon className="h-6 w-6 text-[#8B949E]" />
-                        )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {extractedMedia.map((item) => {
+                    const proxiedInline = apiUrl(
+                      `/api/proxy-media?inline=1&url=${encodeURIComponent(item.url)}`,
+                    );
+                    return (
+                      <div
+                        key={item.url}
+                        className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0E14] flex flex-col"
+                      >
+                        <div className="relative h-36 bg-[#05070A] flex items-center justify-center overflow-hidden">
+                          {item.kind === 'image' ? (
+                            <img
+                              src={proxiedInline}
+                              alt={item.label}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : item.kind === 'video' ? (
+                            <video
+                              src={proxiedInline}
+                              controls
+                              playsInline
+                              preload="metadata"
+                              className="h-full w-full bg-black object-contain"
+                            />
+                          ) : item.kind === 'audio' ? (
+                            <div className="w-full px-3 flex flex-col items-center gap-2">
+                              <Music className="h-6 w-6 text-emerald-400" />
+                              <audio src={proxiedInline} controls preload="metadata" className="w-full h-8" />
+                            </div>
+                          ) : (
+                            <div className="flex flex-col items-center gap-1.5 text-[#8B949E]">
+                              <FileText className="h-7 w-7 text-amber-400" />
+                              <span className="text-[10px] uppercase tracking-wider">File</span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="p-2.5 flex items-center justify-between gap-2">
+                          <span className="truncate text-xs text-[#E6EDF3]" title={item.filename}>
+                            {item.label}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void triggerMediaShare(item.url, item.filename, item.kind)
+                              }
+                              aria-label={`Share ${item.filename}`}
+                              title={lang === 'bn' ? 'শেয়ার করুন' : 'Share'}
+                              className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06] text-sky-400 hover:border-white/25"
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void triggerMediaDownload(item.url, item.filename, item.kind)
+                              }
+                              aria-label={`Download ${item.filename}`}
+                              title={lang === 'bn' ? 'ডাউনলোড করুন' : 'Download'}
+                              className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#FF5733] text-white hover:bg-[#E84926]"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                      <div className="p-2 flex items-center justify-between gap-1.5">
-                        <span className="truncate text-[11px] text-[#E6EDF3]">{item.label}</span>
-                        <button
-                          type="button"
-                          onClick={() => void triggerMediaDownload(item.url, item.filename)}
-                          aria-label={`Download ${item.filename}`}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#FF5733] text-white hover:bg-[#E84926]"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -597,3 +708,4 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
     </div>
   );
 }
+
