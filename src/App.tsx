@@ -51,7 +51,6 @@ import {
   saveExportToGallery,
 } from './utils/galleryStore';
 
-const LANG_STORAGE_KEY = 'chromatypestudio_lang_v1';
 const FLOATING_ORB_KEY = 'chromatypestudio_floating_orb_v1';
 
 class StudioErrorBoundary extends Component<
@@ -91,16 +90,6 @@ class StudioErrorBoundary extends Component<
     }
     return this.props.children;
   }
-}
-
-function loadInitialLang(): StudioLang {
-  try {
-    const raw = localStorage.getItem(LANG_STORAGE_KEY);
-    if (raw === 'en' || raw === 'bn') return raw;
-  } catch {
-    // ignore
-  }
-  return 'bn';
 }
 
 function StudioApp() {
@@ -222,14 +211,6 @@ function StudioApp() {
     );
     return () => unsubUsers();
   }, [user, isAdminUser]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LANG_STORAGE_KEY, lang);
-    } catch {
-      // ignore
-    }
-  }, [lang]);
 
   useEffect(() => {
     try {

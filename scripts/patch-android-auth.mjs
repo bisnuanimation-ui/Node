@@ -1337,6 +1337,7 @@ public class MainActivity extends BridgeActivity {
     private boolean storagePromptShown = false;
     private boolean awaitingMediaPermission = false;
     private boolean overlaySkipped = false;
+    private boolean usageSkipped = false;
     private AlertDialog activePermissionDialog = null;
 
     @Override
@@ -1499,6 +1500,28 @@ public class MainActivity extends BridgeActivity {
                 },
                 () -> {
                     overlaySkipped = true;
+                    ensurePermissionsBeforeOpening();
+                }
+            );
+            return;
+        }
+
+        if (!ChromaTypeJsBridge.checkUsageStatsPermission(this) && !usageSkipped) {
+            webView.setVisibility(View.INVISIBLE);
+            showPermissionDialog(
+                "অ্যাপ কানেক্ট পারমিশন (Usage Access)",
+                "CapCut বা KineMaster ওপেন করলে স্বয়ংক্রিয়ভাবে ভাসমান বাটন চালু করতে Usage Access পারমিশন অন করুন।",
+                "সেটিংস খুলুন",
+                () -> {
+                    Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+                    try {
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                    } catch (Exception ignored) {
+                    }
+                    startActivity(intent);
+                },
+                () -> {
+                    usageSkipped = true;
                     revealAppAndStartOverlay();
                 }
             );
@@ -1569,4 +1592,21 @@ fs.writeFileSync(downloadHelperPath, galleryDownloadHelperJava, 'utf8');
 fs.writeFileSync(jsBridgePath, chromaTypeJsBridgeJava, 'utf8');
 fs.writeFileSync(overlayServicePath, floatingOverlayServiceJava, 'utf8');
 fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
-console.log('Patched AndroidManifest, GalleryDownloadHelper, ChromaTypeJsBridge, FloatingOverlayService, and MainActivity successfully.');
+
+function injectGoogleMavenMirror(gradlePath) {
+  if (!fs.existsSync(gradlePath)) return;
+  let content = fs.readFileSync(gradlePath, 'utf8');
+  if (content.includes('maven-central.storage-download.googleapis.com')) return;
+  content = content.replace(
+    /mavenCentral\(\)/g,
+    'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n        mavenCentral()',
+  );
+  fs.writeFileSync(gradlePath, content, 'utf8');
+}
+
+injectGoogleMavenMirror(path.resolve(root, 'android/build.gradle'));
+injectGoogleMavenMirror(path.resolve(root, 'android/settings.gradle'));
+injectGoogleMavenMirror(path.resolve(root, 'android/app/build.gradle'));
+injectGoogleMavenMirror(path.resolve(root, 'android/capacitor-cordova-android-plugins/build.gradle'));
+injectGoogleMavenMirror(path.resolve(root, 'node_modules/@capacitor/android/capacitor/build.gradle'));
+console.log('Patched AndroidManifest, Java classes, and Google Maven mirror successfully.');
