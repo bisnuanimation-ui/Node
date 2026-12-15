@@ -666,7 +666,7 @@ public class ChromaTypeJsBridge {
                 webView.evaluateJavascript(scanJs, rawJson -> {
                     try {
                         String cleaned = rawJson;
-                        if (cleaned != null && cleaned.startsWith("\"") && cleaned.endsWith("\"")) {
+                        if (cleaned != null && cleaned.length() >= 2 && cleaned.charAt(0) == 34 && cleaned.charAt(cleaned.length() - 1) == 34) {
                             cleaned = new org.json.JSONTokener(cleaned).nextValue().toString();
                         }
                         JSONArray arr = new JSONArray(cleaned == null ? "[]" : cleaned);
@@ -686,7 +686,8 @@ public class ChromaTypeJsBridge {
                             .setTitle("ডাউনলোড করুন (গ্যালারি)")
                             .setItems(labels, (d, idx) -> {
                                 String chosen = urls[idx];
-                                String mime = chosen.matches(".*\\.(mp4|webm|mov)(\\?.*)?$") ? "video/mp4" : "image/jpeg";
+                                String lower = chosen.toLowerCase(java.util.Locale.US);
+                                String mime = (lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mov")) ? "video/mp4" : "image/jpeg";
                                 GalleryDownloadHelper.downloadUrlAsync(act, chosen, null, mime);
                             })
                             .setNegativeButton("বন্ধ করুন", null)

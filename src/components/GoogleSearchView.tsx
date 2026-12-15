@@ -171,14 +171,6 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
       } else if (payload.type === 'ct-browse-open-external') {
         if (isNative && typeof nativeBridge?.openInAppBrowser === 'function') {
           nativeBridge.openInAppBrowser(payload.url);
-        } else {
-          const link = document.createElement('a');
-          link.href = payload.url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
         }
       }
     };
@@ -412,7 +404,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
               <iframe
                 key={`${browserUrl}-${browserReloadSeed}`}
                 title={browserTitle || 'In-App Browser'}
-                sandbox="allow-scripts"
+                sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
                 src={`/api/browse-frame?url=${encodeURIComponent(browserUrl)}`}
                 className={`w-full border-0 bg-white ${
                   compact ? 'h-[260px]' : 'h-[62vh] min-h-[380px]'

@@ -353,70 +353,73 @@ async function startServer() {
 
       const results: Array<{ title: string; url: string; domain: string; snippet: string }> = [];
 
+      // 1) Bing live web search (works reliably from cloud egress with direct site links)
       try {
-        const ddgRes = await fetch('https://lite.duckduckgo.com/lite/', {
-          method: 'POST',
+        const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}&mkt=en-US&setlang=en-US&cc=US`;
+        const bingRes = await fetch(bingUrl, {
           headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
             'User-Agent':
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+            'Accept-Language': lang === 'bn' ? 'bn-BD,bn;q=0.9,en-US;q=0.8' : 'en-US,en;q=0.9',
+            Cookie: 'SRCHHPGUSR=SRCHLANG=en; _EDGE_S=mkt=en-us&ui=en-us',
           },
-          body: new URLSearchParams({ q: query }).toString(),
         });
 
-        if (ddgRes.ok) {
-          const ddgHtml = await ddgRes.text();
-          const linkRegex =
-            /<a[^>]+href=["']([^"']+)["'][^>]+class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>/gi;
-          const snippetRegex = /<td[^>]+class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/gi;
-
-          const links: Array<{ url: string; title: string }> = [];
-          let m: RegExpExecArray | null;
-          while ((m = linkRegex.exec(ddgHtml)) !== null && links.length < 12) {
-            let href = m[1].replace(/&amp;/g, '&').trim();
-            if (href.startsWith('//duckduckgo.com/l/?')) {
+        if (bingRes.ok) {
+          const bingHtml = await bingRes.text();
+          const algoBlocks = bingHtml.match(/<li class="b_algo"[\s\S]*?<\/li>/gi) || [];
+          const seen = new Set<string>();
+          for (const block of algoBlocks) {
+            if (results.length >= 10) break;
+            const anchorMatch = block.match(
+              /<h2[^>]*>[\s\S]*?<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i,
+            );
+            if (!anchorMatch) continue;
+            let href = anchorMatch[1].replace(/&amp;/g, '&').trim();
+            if (href.includes('bing.com/ck/a')) {
               try {
-                const u = new URL(`https:${href}`);
-                const uddg = u.searchParams.get('uddg');
-                if (uddg) href = uddg;
+                const uParam = new URL(href).searchParams.get('u');
+                if (uParam && uParam.startsWith('a1')) {
+                  href = Buffer.from(uParam.slice(2), 'base64').toString('utf8');
+                }
               } catch {
                 // ignore
               }
             }
             if (!href.startsWith('http://') && !href.startsWith('https://')) continue;
-            if (href.includes('duckduckgo.com/y.js')) continue;
-            links.push({ url: href, title: decodeHtml(m[2]) });
-          }
+            if (seen.has(href)) continue;
+            seen.add(href);
 
-          const snippets: string[] = [];
-          let sm: RegExpExecArray | null;
-          while ((sm = snippetRegex.exec(ddgHtml)) !== null && snippets.length < 12) {
-            snippets.push(decodeHtml(sm[1]));
-          }
-
-          links.forEach((item, idx) => {
+            const title = decodeHtml(anchorMatch[2]);
+            const snippetMatch = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+            const snippet = decodeHtml(snippetMatch?.[1] || '');
             let domain = '';
             try {
-              domain = new URL(item.url).hostname.replace(/^www\./, '');
+              domain = new URL(href).hostname.replace(/^www\./, '');
             } catch {
               domain = '';
             }
             results.push({
-              title: item.title || domain || item.url,
-              url: item.url,
+              title: title || domain || href,
+              url: href,
               domain,
-              snippet: snippets[idx] || '',
+              snippet,
             });
-          });
+          }
         }
       } catch {
-        // Fallback to Wikipedia if DuckDuckGo fails
+        // Fallback to DuckDuckGo / Wikipedia below
       }
 
+      // 2) Wikipedia fallback if Bing returned nothing
       if (results.length === 0) {
         const wikiRes = await fetch(
           `https://${lang === 'bn' ? 'bn' : 'en'}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=6&format=json`,
-          { headers: { 'User-Agent': 'ChromaTypeStudio/1.0' } },
+          {
+            headers: {
+              'User-Agent': 'ChromaTypeStudio/1.0 (https://chromatype-studio-2.ai.studio)',
+            },
+          },
         );
         if (wikiRes.ok) {
           const wikiJson = (await wikiRes.json()) as {
@@ -508,6 +511,147 @@ async function startServer() {
     return `chromatype-web-${Date.now()}${ext}`;
   }
 
+  async function fetchWebpageWithFallback(target: URL): Promise<{
+    ok: boolean;
+    status: number;
+    finalUrl: string;
+    contentType: string;
+    html?: string;
+    directMediaKind?: 'image' | 'video' | 'file';
+  }> {
+    const targetStr = target.toString();
+    const isWiki = /\.wikipedia\.org$/i.test(target.hostname) && target.pathname.startsWith('/wiki/');
+
+    // Wikimedia prefers an explicit descriptive App User-Agent and allows API access without 429 scraping limits
+    if (isWiki) {
+      try {
+        const pageSlug = decodeURIComponent(target.pathname.replace(/^\/wiki\//, ''));
+        const apiUrl = `https://${target.hostname}/w/api.php?action=parse&page=${encodeURIComponent(pageSlug)}&prop=text|displaytitle&format=json&mobileformat=1`;
+        const wikiRes = await fetch(apiUrl, {
+          headers: { 'User-Agent': 'ChromaTypeStudio/1.0 (https://chromatype-studio-2.ai.studio)' },
+        });
+        if (wikiRes.ok) {
+          const wikiData = (await wikiRes.json()) as {
+            parse?: { displaytitle?: string; text?: { '*'?: string } };
+          };
+          const bodyHtml = wikiData.parse?.text?.['*'];
+          if (bodyHtml) {
+            const titleText = (wikiData.parse?.displaytitle || pageSlug).replace(/<[^>]+>/g, '');
+            const wrapped = `<!doctype html><html><head><title>${titleText}</title>
+              <style>
+                body{margin:0;padding:16px;background:#0B0E14;color:#E6EDF3;font-family:system-ui,sans-serif;line-height:1.6;}
+                a{color:#60A5FA;text-decoration:none;} a:hover{text-decoration:underline;}
+                img{max-width:100%;height:auto;border-radius:10px;margin:8px 0;}
+                table{max-width:100%;overflow-x:auto;display:block;border-collapse:collapse;}
+                td,th{border:1px solid rgba(255,255,255,0.12);padding:6px 8px;}
+                .mw-editsection,.navbox,.mbox-small{display:none;}
+              </style>
+            </head><body><h1 style="font-size:20px;margin:0 0 12px;color:#fff;">${titleText}</h1>${bodyHtml}</body></html>`;
+            return {
+              ok: true,
+              status: 200,
+              finalUrl: targetStr,
+              contentType: 'text/html; charset=utf-8',
+              html: wrapped,
+            };
+          }
+        }
+      } catch {
+        // Fall through to standard fetch
+      }
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 14000);
+    const upstream = await fetch(targetStr, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,image/*,video/*,*/*;q=0.8',
+        'Accept-Language': 'bn-BD,bn;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+    });
+    clearTimeout(timeout);
+
+    const finalUrl = upstream.url || targetStr;
+    const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+
+    if (
+      contentType.startsWith('image/') ||
+      contentType.startsWith('video/') ||
+      contentType.includes('application/pdf')
+    ) {
+      return {
+        ok: true,
+        status: upstream.status,
+        finalUrl,
+        contentType,
+        directMediaKind: contentType.startsWith('video/')
+          ? 'video'
+          : contentType.startsWith('image/')
+            ? 'image'
+            : 'file',
+      };
+    }
+
+    if (upstream.ok) {
+      const html = (await upstream.text()).slice(0, 2_500_000);
+      return { ok: true, status: upstream.status, finalUrl, contentType, html };
+    }
+
+    // Fallback reader on HTTP 429 / 403 / 412
+    if (upstream.status === 429 || upstream.status === 403 || upstream.status === 412) {
+      try {
+        const jinaRes = await fetch(`https://r.jina.ai/${finalUrl}`, {
+          headers: { 'User-Agent': 'ChromaTypeStudio/1.0' },
+        });
+        if (jinaRes.ok) {
+          const md = await jinaRes.text();
+          if (
+            md.length > 250 &&
+            !/Just a moment\.\.\.|requiring CAPTCHA|Access denied/i.test(md.slice(0, 600))
+          ) {
+            const escaped = md
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+            const rendered = escaped
+              .replace(
+                /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
+                '<div style="margin:10px 0;"><img src="$2" alt="$1" style="max-width:100%;border-radius:12px;" /></div>',
+              )
+              .replace(
+                /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+                '<a href="$2" style="color:#60A5FA;">$1</a>',
+              )
+              .replace(/^###\s+(.+)$/gm, '<h3 style="color:#fff;margin:14px 0 6px;">$1</h3>')
+              .replace(/^##\s+(.+)$/gm, '<h2 style="color:#fff;margin:16px 0 8px;">$1</h2>')
+              .replace(/^#\s+(.+)$/gm, '<h1 style="color:#fff;margin:0 0 10px;">$1</h1>')
+              .replace(/\n\n+/g, '</p><p style="margin:8px 0;">');
+
+            const readerHtml = `<!doctype html><html><head><title>${target.hostname}</title></head>
+              <body style="margin:0;padding:18px;background:#0B0E14;color:#E2E8F0;font-family:system-ui,sans-serif;line-height:1.65;">
+                <p style="margin:8px 0;">${rendered}</p>
+              </body></html>`;
+            return {
+              ok: true,
+              status: 200,
+              finalUrl,
+              contentType: 'text/html; charset=utf-8',
+              html: readerHtml,
+            };
+          }
+        }
+      } catch {
+        // Return original error status below
+      }
+    }
+
+    return { ok: false, status: upstream.status, finalUrl, contentType };
+  }
+
   app.get('/api/browse-extract', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
     const target = isSafePublicUrl(rawUrl);
@@ -517,32 +661,10 @@ async function startServer() {
     }
 
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 14000);
-      const upstream = await fetch(target.toString(), {
-        signal: controller.signal,
-        redirect: 'follow',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
-          Accept: 'text/html,application/xhtml+xml,image/*,video/*,*/*;q=0.8',
-        },
-      });
-      clearTimeout(timeout);
+      const fetched = await fetchWebpageWithFallback(target);
+      const { finalUrl, contentType } = fetched;
 
-      const finalUrl = upstream.url || target.toString();
-      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-
-      if (
-        contentType.startsWith('image/') ||
-        contentType.startsWith('video/') ||
-        contentType.includes('application/pdf')
-      ) {
-        const kind = contentType.startsWith('video/')
-          ? 'video'
-          : contentType.startsWith('image/')
-            ? 'image'
-            : 'file';
+      if (fetched.directMediaKind) {
         res.json({
           finalUrl,
           title: guessMediaName(finalUrl, contentType),
@@ -550,7 +672,7 @@ async function startServer() {
           media: [
             {
               url: finalUrl,
-              kind,
+              kind: fetched.directMediaKind,
               label: guessMediaName(finalUrl, contentType),
               filename: guessMediaName(finalUrl, contentType),
             },
@@ -559,16 +681,16 @@ async function startServer() {
         return;
       }
 
-      if (!upstream.ok) {
-        res.status(upstream.status).json({
-          error: `Site returned HTTP ${upstream.status}.`,
+      if (!fetched.ok || !fetched.html) {
+        res.status(200).json({
+          error: `Site returned HTTP ${fetched.status}.`,
           finalUrl,
           media: [],
         });
         return;
       }
 
-      const html = (await upstream.text()).slice(0, 2_500_000);
+      const html = fetched.html;
       const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
       const title = (titleMatch?.[1] || new URL(finalUrl).hostname).replace(/\s+/g, ' ').trim();
 
@@ -649,50 +771,37 @@ async function startServer() {
     }
 
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 14000);
-      const upstream = await fetch(target.toString(), {
-        signal: controller.signal,
-        redirect: 'follow',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36',
-          Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9,bn;q=0.8',
-        },
-      });
-      clearTimeout(timeout);
+      const fetched = await fetchWebpageWithFallback(target);
+      const { finalUrl } = fetched;
 
-      const finalUrl = upstream.url || target.toString();
-      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-
-      if (!upstream.ok) {
+      if (!fetched.ok) {
+        const safeHref = finalUrl.replace(/"/g, '&quot;');
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.status(200).send(`<!doctype html><html><body style="margin:0;background:#07090D;color:#E2E8F0;font-family:system-ui,sans-serif;padding:28px;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:80vh;">
           <div style="max-width:340px;background:#11151F;border:1px solid rgba(255,255,255,0.1);border-radius:20px;padding:20px;">
-            <h3 style="margin:0 0 8px;font-size:16px;color:#fff;">ওয়েবসাইট প্রিভিউ ব্লক করা (HTTP ${upstream.status})</h3>
-            <p style="margin:0 0 16px;font-size:12px;color:#94A3B8;line-height:1.5;">এই সাইটটি সার্ভার প্রক্সি থেকে সরাসরি খোলা যায়নি। অ্যাপের ভেতরে সরাসরি খুলতে নিচের বাটন ব্যবহার করুন।</p>
-            <button onclick="window.parent.postMessage({type:'ct-browse-open-external',url:'${finalUrl.replace(/'/g, "\\'")}'},'*')" style="background:#FF5733;color:#fff;border:0;border-radius:999px;padding:10px 18px;font-size:12px;font-weight:600;cursor:pointer;">সরাসরি খুলুন</button>
+            <h3 style="margin:0 0 8px;font-size:16px;color:#fff;">ওয়েবসাইট প্রিভিউ ব্লক করা (HTTP ${fetched.status})</h3>
+            <p style="margin:0 0 16px;font-size:12px;color:#94A3B8;line-height:1.5;">এই সাইটটি সরাসরি খুলতে নিচের বাটনে ট্যাপ করুন।</p>
+            <a href="${safeHref}" target="_blank" rel="noopener noreferrer" onclick="try{window.parent.postMessage({type:'ct-browse-open-external',url:'${finalUrl.replace(/'/g, "\\'")}'},'*')}catch(e){}" style="display:inline-block;text-decoration:none;background:#FF5733;color:#fff;border:0;border-radius:999px;padding:10px 20px;font-size:13px;font-weight:600;cursor:pointer;">সরাসরি খুলুন</a>
           </div>
         </body></html>`);
         return;
       }
 
-      if (contentType.startsWith('image/')) {
+      if (fetched.directMediaKind === 'image') {
         const proxied = `/api/proxy-media?inline=1&url=${encodeURIComponent(finalUrl)}`;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.send(`<!doctype html><html><body style="margin:0;background:#07090D;display:flex;align-items:center;justify-content:center;min-height:100vh;"><img src="${proxied}" style="max-width:100%;max-height:100vh;object-fit:contain;" /></body></html>`);
         return;
       }
 
-      if (contentType.startsWith('video/')) {
+      if (fetched.directMediaKind === 'video') {
         const proxied = `/api/proxy-media?inline=1&url=${encodeURIComponent(finalUrl)}`;
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.send(`<!doctype html><html><body style="margin:0;background:#07090D;display:flex;align-items:center;justify-content:center;min-height:100vh;"><video src="${proxied}" controls playsinline style="max-width:100%;max-height:100vh;" /></body></html>`);
         return;
       }
 
-      let html = (await upstream.text()).slice(0, 2_500_000);
+      let html = (fetched.html || '').slice(0, 2_500_000);
       html = html
         .replace(/<script\b[\s\S]*?<\/script>/gi, '')
         .replace(/<meta[^>]+http-equiv=["']?(?:Content-Security-Policy|X-Frame-Options)[^>]*>/gi, '')
@@ -705,13 +814,14 @@ async function startServer() {
         .replace(/\s+/g, ' ')
         .trim();
 
+      const safeHref = finalUrl.replace(/"/g, '&quot;');
       const spaFallbackBanner =
         visiblePlainText.length < 140
           ? `<div style="background:#0B0E14;color:#E2E8F0;font-family:system-ui,sans-serif;padding:24px;text-align:center;min-height:70vh;display:flex;flex-direction:column;align-items:center;justify-content:center;">
               <div style="max-width:340px;background:#11151F;border:1px solid rgba(255,255,255,0.12);border-radius:18px;padding:18px;">
                 <h3 style="margin:0 0 8px;font-size:15px;color:#fff;">জাভাস্ক্রিপ্ট নির্ভর সাইট</h3>
-                <p style="margin:0 0 14px;font-size:12px;color:#94A3B8;line-height:1.5;">এই পেজটির কনটেন্ট দেখাতে সম্পূর্ণ ব্রাউজার প্রয়োজন। সরাসরি সাইটটি খুলতে নিচের বাটনে চাপুন।</p>
-                <button onclick="window.parent.postMessage({type:'ct-browse-open-external',url:'${finalUrl.replace(/'/g, "\\'")}'},'*')" style="background:#FF5733;color:#fff;border:0;border-radius:999px;padding:9px 18px;font-size:12px;font-weight:600;cursor:pointer;">সরাসরি খুলুন</button>
+                <p style="margin:0 0 14px;font-size:12px;color:#94A3B8;line-height:1.5;">এই পেজটি সম্পূর্ণভাবে দেখতে নিচের বাটনে চাপুন।</p>
+                <a href="${safeHref}" target="_blank" rel="noopener noreferrer" onclick="try{window.parent.postMessage({type:'ct-browse-open-external',url:'${finalUrl.replace(/'/g, "\\'")}'},'*')}catch(e){}" style="display:inline-block;text-decoration:none;background:#FF5733;color:#fff;border:0;border-radius:999px;padding:10px 20px;font-size:13px;font-weight:600;cursor:pointer;">সরাসরি খুলুন</a>
               </div>
             </div>`
           : '';
@@ -728,6 +838,10 @@ async function startServer() {
     var img = e.target && e.target.closest ? e.target.closest('img') : null;
     var anchor = e.target && e.target.closest ? e.target.closest('a') : null;
     if (anchor && anchor.href) {
+      if (anchor.getAttribute('target') === '_blank') {
+        window.parent.postMessage({ type: 'ct-browse-open-external', url: anchor.href }, '*');
+        return;
+      }
       e.preventDefault();
       var href = anchor.href;
       if (/\\.(jpg|jpeg|png|webp|gif|mp4|webm|mov|pdf)(\\?|$)/i.test(href) || anchor.hasAttribute('download')) {
