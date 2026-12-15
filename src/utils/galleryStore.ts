@@ -15,7 +15,9 @@ export interface AndroidNativeBridgeApi {
   setConnectedAppsJson?: (packagesJson: string, onlyWhenConnected: boolean, paused: boolean) => void;
   startFloatingService?: () => void;
   openMiniWindowNow?: () => void;
+  launchAppByPackage?: (packageName: string) => boolean;
   stopFloatingService?: () => void;
+  canBrowseInOverlay?: () => boolean;
   openInAppBrowser?: (url: string) => void;
   saveBase64File?: (base64Data: string, filename: string, mimeType: string) => boolean;
   downloadUrlToGallery?: (fileUrl: string, filename: string, mimeType: string) => boolean;

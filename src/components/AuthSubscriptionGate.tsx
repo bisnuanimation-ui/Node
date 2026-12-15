@@ -1,16 +1,8 @@
 import {
-  createUserWithEmailAndPassword,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-} from 'firebase/auth';
-import {
-  ArrowLeft,
   Check,
   Copy,
   Film,
-  KeyRound,
   LogOut,
-  Mail,
   MessageCircle,
   Send,
   ShieldCheck,
@@ -18,8 +10,7 @@ import {
   Tv,
   X,
 } from 'lucide-react';
-import { FormEvent, useState } from 'react';
-import { auth } from '../firebase/client';
+import { useState } from 'react';
 import {
   buildWhatsAppPurchaseUrl,
   getRemainingDays,
@@ -40,17 +31,11 @@ interface AuthGateScreenProps {
 }
 
 export function AuthGateScreen({ lang, onGoogleSignIn }: AuthGateScreenProps) {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(true);
   const [signingIn, setSigningIn] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleGoogleLogin = async () => {
     setError(null);
-    setNotice(null);
     setSigningIn(true);
     try {
       await onGoogleSignIn();
@@ -67,165 +52,76 @@ export function AuthGateScreen({ lang, onGoogleSignIn }: AuthGateScreenProps) {
     }
   };
 
-  const handleEmailSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setNotice(null);
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || !password) {
-      setError(
-        lang === 'bn'
-          ? 'ইমেইল ও পাসওয়ার্ড লিখুন অথবা নিচের Google বাটনে ট্যাপ করুন।'
-          : 'Enter email and password, or tap Google below.',
-      );
-      return;
-    }
-
-    setSigningIn(true);
-    try {
-      if (mode === 'signup') {
-        await createUserWithEmailAndPassword(auth, trimmedEmail, password);
-      } else {
-        await signInWithEmailAndPassword(auth, trimmedEmail, password);
-      }
-    } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
-      if (code === 'auth/operation-not-allowed') {
-        setError(
-          lang === 'bn'
-            ? 'ইমেইল পাসওয়ার্ড সক্রিয় নয়—সহজে লগইন করতে নিচের Google (G) আইকনে ট্যাপ করুন।'
-            : 'Email/password sign-in is disabled. Tap the Google (G) button below to continue.',
-        );
-      } else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
-        setError(lang === 'bn' ? 'ইমেইল বা পাসওয়ার্ড ভুল হয়েছে।' : 'Incorrect email or password.');
-      } else {
-        setError(
-          err instanceof Error
-            ? err.message
-            : lang === 'bn'
-              ? 'লগইন করা যায়নি।'
-              : 'Sign-in failed.',
-        );
-      }
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
-  const handleForgotPassword = async () => {
-    setError(null);
-    setNotice(null);
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      setError(
-        lang === 'bn'
-          ? 'পাসওয়ার্ড রিসেট করতে আগে আপনার ইমেইল লিখুন।'
-          : 'Enter your email address first to reset password.',
-      );
-      return;
-    }
-    try {
-      await sendPasswordResetEmail(auth, trimmedEmail);
-      setNotice(
-        lang === 'bn'
-          ? 'পাসওয়ার্ড রিসেট লিংক ইমেইলে পাঠানো হয়েছে।'
-          : 'Password reset link sent to your email.',
-      );
-    } catch {
-      setError(
-        lang === 'bn'
-          ? 'পাসওয়ার্ড রিসেট করা যায়নি—Google (G) বাটনে লগইন করুন।'
-          : 'Could not send reset email. Try Google sign-in below.',
-      );
-    }
-  };
-
   return (
     <div
       className="min-h-screen text-[#F0F4F8] flex flex-col justify-between p-4 sm:p-6"
       style={{
         background:
-          'radial-gradient(circle at 18% 8%, rgba(200, 249, 4, 0.16) 0%, rgba(12, 18, 8, 0.6) 35%, #060706 75%)',
+          'radial-gradient(circle at 22% 10%, rgba(200, 249, 4, 0.16) 0%, rgba(12, 18, 8, 0.55) 38%, #060706 78%)',
       }}
     >
-      {/* Top Bar */}
-      <div className="mx-auto flex w-full max-w-[420px] items-center justify-between pt-1">
-        <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-white">
-            <ArrowLeft className="h-4 w-4" />
+      {/* Top Brand */}
+      <div className="mx-auto flex w-full max-w-[420px] items-center justify-between pt-2">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#C8F904] text-sm font-extrabold text-[#060706]">
+            CT
           </div>
-          <span className="font-display text-sm font-bold tracking-tight text-white">
-            ChromaType
+          <span className="font-display text-base font-bold tracking-tight text-white">
+            ChromaType Studio
           </span>
         </div>
       </div>
 
-      {/* Main Dark Lime Auth Card */}
+      {/* Main Direct Google Login Card */}
       <main className="mx-auto my-6 w-full max-w-[400px] space-y-6">
-        <div className="space-y-1.5">
+        <div className="space-y-2 text-center">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#C8F904]/30 bg-[#C8F904]/10 px-3 py-1 text-[11px] font-semibold text-[#C8F904]">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>{lang === 'bn' ? '৭ দিন ফ্রি ট্রায়াল' : '7 Days Free Trial'}</span>
+          </div>
+
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            {mode === 'login'
-              ? lang === 'bn'
-                ? 'স্বাগতম!'
-                : 'Welcome Back!'
-              : lang === 'bn'
-                ? 'নতুন অ্যাকাউন্ট'
-                : 'Create Account'}
+            {lang === 'bn' ? 'স্বাগতম!' : 'Welcome!'}
           </h1>
           <p className="text-xs sm:text-sm text-[#9CA3AF]">
             {lang === 'bn'
-              ? 'লগইন করলেই পাচ্ছেন ৭ দিনের ফ্রি ট্রায়াল ও CapCut মিনি-উইন্ডো।'
-              : 'Sign in to access templates, CapCut mini-window & 7-day trial.'}
+              ? 'এক ট্যাপেই সরাসরি Google দিয়ে লগইন করুন — কোনো পাসওয়ার্ড লাগবে না।'
+              : 'Sign in directly with Google in one tap — no password needed.'}
           </p>
         </div>
 
-        <form onSubmit={handleEmailSubmit} className="space-y-3.5">
-          {/* Email Pill */}
-          <div className="flex min-h-[52px] items-center gap-3 rounded-full border border-white/[0.08] bg-[#16191D] px-4 focus-within:border-[#C8F904]/70 transition-colors">
-            <Mail className="h-4 w-4 shrink-0 text-[#C8F904]" />
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder={lang === 'bn' ? 'আপনার ইমেইল' : 'Your Email'}
-              className="w-full bg-transparent text-sm text-white placeholder-[#7B838E] focus:outline-none"
-            />
-          </div>
-
-          {/* Password Pill */}
-          <div className="flex min-h-[52px] items-center gap-3 rounded-full border border-white/[0.08] bg-[#16191D] px-4 focus-within:border-[#C8F904]/70 transition-colors">
-            <KeyRound className="h-4 w-4 shrink-0 text-[#C8F904]" />
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={lang === 'bn' ? 'পাসওয়ার্ড' : 'Your Password'}
-              className="w-full bg-transparent text-sm text-white placeholder-[#7B838E] focus:outline-none"
-            />
-          </div>
-
-          {/* Remember & Forgot */}
-          <div className="flex items-center justify-between px-1 text-xs">
-            <label className="inline-flex items-center gap-2 text-[#CBD5E1] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="h-4 w-4 rounded border-white/20 bg-[#16191D] accent-[#C8F904]"
-              />
-              <span>{lang === 'bn' ? 'মনে রাখুন' : 'Remember Me.'}</span>
-            </label>
-
-            <button
-              type="button"
-              onClick={handleForgotPassword}
-              className="font-medium text-[#C8F904] hover:underline"
-            >
-              {lang === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন?' : 'Forgot Password?'}
-            </button>
+        <div className="rounded-3xl border border-white/[0.08] bg-[#121519]/90 p-5 shadow-2xl space-y-4">
+          <div className="space-y-2.5 text-xs text-[#CBD5E1]">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C8F904]/15 text-[#C8F904]">
+                <Check className="h-3 w-3" />
+              </span>
+              <span>
+                {lang === 'bn'
+                  ? 'সকল প্রিমিয়াম টেক্সট অ্যানিমেশন ও ফটো টেমপ্লেট'
+                  : 'All animated text & photo templates'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C8F904]/15 text-[#C8F904]">
+                <Check className="h-3 w-3" />
+              </span>
+              <span>
+                {lang === 'bn'
+                  ? 'CapCut বা যেকোনো অ্যাপে ভাসমান মিনি-উইন্ডো কানেক্ট'
+                  : 'Connect floating mini-window to CapCut or any app'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#C8F904]/15 text-[#C8F904]">
+                <Check className="h-3 w-3" />
+              </span>
+              <span>
+                {lang === 'bn'
+                  ? 'সরাসরি প্রোফাইল ও প্রিমিয়াম মেয়াদ ক্লাউড সিঙ্ক'
+                  : 'Direct Google profile & subscription cloud sync'}
+              </span>
+            </div>
           </div>
 
           {error && (
@@ -234,139 +130,73 @@ export function AuthGateScreen({ lang, onGoogleSignIn }: AuthGateScreenProps) {
             </p>
           )}
 
-          {notice && (
-            <p className="rounded-2xl border border-lime-400/30 bg-lime-400/10 px-3.5 py-2.5 text-xs text-lime-200 text-center">
-              {notice}
-            </p>
-          )}
-
-          {/* Primary Lime Pill CTA */}
-          <button
-            type="submit"
-            disabled={signingIn}
-            className="flex min-h-[52px] w-full items-center justify-center rounded-full bg-[#C8F904] px-6 text-sm font-bold text-[#070908] shadow-[0_8px_28px_rgba(200,249,4,0.25)] hover:bg-[#d6ff2e] active:scale-[0.99] transition-all disabled:opacity-60"
-          >
-            {signingIn
-              ? lang === 'bn'
-                ? 'অপেক্ষা করুন...'
-                : 'Signing in...'
-              : mode === 'login'
-                ? lang === 'bn'
-                  ? 'লগইন করুন'
-                  : 'Login'
-                : lang === 'bn'
-                  ? 'সাইন আপ করুন'
-                  : 'Sign Up'}
-          </button>
-        </form>
-
-        {/* Divider */}
-        <div className="flex items-center gap-3">
-          <div className="h-px flex-1 bg-white/10" />
-          <span className="text-xs text-[#8B949E]">{lang === 'bn' ? 'অথবা' : 'or'}</span>
-          <div className="h-px flex-1 bg-white/10" />
-        </div>
-
-        {/* Circular Social / Quick Login Buttons: Google + Facebook + Telegram */}
-        <div className="flex items-center justify-center gap-4">
+          {/* Direct 1-Tap Google Sign-In CTA */}
           <button
             type="button"
             disabled={signingIn}
             onClick={handleGoogleLogin}
-            title={lang === 'bn' ? 'Google দিয়ে লগইন' : 'Continue with Google'}
-            className="flex h-12 w-12 items-center justify-center rounded-full border border-[#C8F904]/40 bg-[#14171A] text-base font-bold text-white shadow-md hover:border-[#C8F904] hover:scale-105 transition-all"
+            className="flex min-h-[54px] w-full items-center justify-center gap-3 rounded-full bg-[#C8F904] px-6 text-sm font-bold text-[#070908] shadow-[0_8px_28px_rgba(200,249,4,0.28)] hover:bg-[#d6ff2e] active:scale-[0.99] transition-all disabled:opacity-60"
           >
-            <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
-              <path
-                fill="#EA4335"
-                d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"
-              />
-              <path
-                fill="#4285F4"
-                d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.3 14.8c-.2-.8-.4-1.6-.4-2.5s.1-1.7.4-2.5L1.6 7C.6 9 0 11.2 0 13.5s.6 4.5 1.6 6.5l3.7-2.9z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.2 0 6-1.1 8-2.9l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5L1.6 17.3C3.5 21.2 7.4 24 12 24z"
-              />
-            </svg>
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white shadow-sm">
+              <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+                <path
+                  fill="#EA4335"
+                  d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"
+                />
+                <path
+                  fill="#4285F4"
+                  d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.3 14.8c-.2-.8-.4-1.6-.4-2.5s.1-1.7.4-2.5L1.6 7C.6 9 0 11.2 0 13.5s.6 4.5 1.6 6.5l3.7-2.9z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.2 0 6-1.1 8-2.9l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5L1.6 17.3C3.5 21.2 7.4 24 12 24z"
+                />
+              </svg>
+            </span>
+            <span>
+              {signingIn
+                ? lang === 'bn'
+                  ? 'Google-এ যুক্ত হচ্ছে...'
+                  : 'Connecting Google...'
+                : lang === 'bn'
+                  ? 'Google দিয়ে সরাসরি লগইন করুন'
+                  : 'Continue Directly with Google'}
+            </span>
           </button>
+        </div>
 
+        {/* Community & Support Links */}
+        <div className="flex items-center justify-center gap-3">
           <a
             href={SOCIAL_LINKS.facebook}
             target="_blank"
             rel="noopener noreferrer"
-            title="Facebook"
-            aria-label="Facebook"
-            className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-[#14171A] text-[#1877F2] shadow-md hover:border-[#1877F2] hover:scale-105 transition-all"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-white/12 bg-white/[0.04] px-4 text-xs font-medium text-[#CBD5E1] hover:border-[#1877F2] hover:text-white transition-colors"
           >
-            <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className="h-4 w-4 fill-[#1877F2]" aria-hidden="true">
               <path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z" />
             </svg>
+            <span>Facebook</span>
           </a>
 
           <a
             href={SOCIAL_LINKS.telegram}
             target="_blank"
             rel="noopener noreferrer"
-            title="Telegram"
-            aria-label="Telegram"
-            className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-[#14171A] text-[#2AABEE] shadow-md hover:border-[#2AABEE] hover:scale-105 transition-all"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-white/12 bg-white/[0.04] px-4 text-xs font-medium text-[#CBD5E1] hover:border-[#2AABEE] hover:text-white transition-colors"
           >
-            <Send className="h-5 w-5" />
+            <Send className="h-3.5 w-3.5 text-[#2AABEE]" />
+            <span>Telegram</span>
           </a>
         </div>
-
-        {/* Sign Up Toggle */}
-        <p className="text-center text-xs text-[#9CA3AF]">
-          {mode === 'login'
-            ? lang === 'bn'
-              ? 'অ্যাকাউন্ট নেই? '
-              : "Don't have an Account? "
-            : lang === 'bn'
-              ? 'আগে থেকেই অ্যাকাউন্ট আছে? '
-              : 'Already have an Account? '}
-          <button
-            type="button"
-            onClick={() => {
-              setError(null);
-              setMode((m) => (m === 'login' ? 'signup' : 'login'));
-            }}
-            className="font-semibold text-[#C8F904] hover:underline"
-          >
-            {mode === 'login'
-              ? lang === 'bn'
-                ? 'সাইন আপ করুন'
-                : 'Sign Up'
-              : lang === 'bn'
-                ? 'লগইন করুন'
-                : 'Login'}
-          </button>
-        </p>
       </main>
 
-      {/* Bottom Compact Support Pill */}
-      <div className="mx-auto flex w-full max-w-[400px] items-center justify-center gap-2 pb-2 text-[11px] text-[#8B949E]">
-        <a
-          href={SOCIAL_LINKS.facebook}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 hover:text-white"
-        >
-          Facebook
-        </a>
-        <a
-          href={SOCIAL_LINKS.telegram}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 hover:text-white"
-        >
-          Telegram
-        </a>
+      <div className="mx-auto w-full max-w-[400px] pb-2 text-center text-[11px] text-[#6E7681]">
+        ChromaType Studio · Google Account Sync
       </div>
     </div>
   );

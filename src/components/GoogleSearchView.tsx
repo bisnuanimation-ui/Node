@@ -14,7 +14,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { StudioLang } from '../types/studio';
 import { getAndroidNativeBridge } from '../utils/galleryStore';
 
@@ -108,10 +108,26 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
     }
   };
 
+  const isMiniWindow =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mini') === '1';
+
+  const latestSearchSeqRef = useRef(0);
+
   const openUrlInApp = (targetUrl: string, pushHistory = true) => {
-    if (isNative && typeof nativeBridge?.openInAppBrowser === 'function') {
-      nativeBridge.openInAppBrowser(targetUrl);
-      return;
+    if (isNative) {
+      if (!isMiniWindow && typeof nativeBridge?.openInAppBrowser === 'function') {
+        nativeBridge.openInAppBrowser(targetUrl);
+        return;
+      }
+      if (
+        isMiniWindow &&
+        nativeBridge?.canBrowseInOverlay?.() &&
+        typeof nativeBridge?.openInAppBrowser === 'function'
+      ) {
+        nativeBridge.openInAppBrowser(targetUrl);
+        return;
+      }
     }
     if (pushHistory && browserUrl && browserUrl !== targetUrl) {
       setBrowserHistory((prev) => [...prev.slice(-15), browserUrl]);
@@ -178,69 +194,92 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
     return () => window.removeEventListener('message', onMessage);
   }, [browserUrl, isNative, nativeBridge]);
 
-  const runSearch = async (searchText: string) => {
-    const trimmed = searchText.trim();
-    if (!trimmed || loading) return;
+  const runSearch = useCallback(
+    async (searchText: string, isAuto = false) => {
+      const trimmed = searchText.trim();
+      if (!trimmed) return;
 
-    const directUrl = normalizeAsUrlIfDomain(trimmed);
-    if (directUrl) {
-      openUrlInApp(directUrl, false);
-      return;
-    }
+      const directUrl = normalizeAsUrlIfDomain(trimmed);
+      if (directUrl) {
+        if (!isAuto) {
+          openUrlInApp(directUrl, false);
+        }
+        return;
+      }
 
-    setBrowserUrl(null);
-    setLoading(true);
-    setError(null);
+      const seq = ++latestSearchSeqRef.current;
+      if (!isAuto) {
+        setBrowserUrl(null);
+      }
+      setLoading(true);
+      setError(null);
 
-    try {
-      const res = await fetch('/api/google-search', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ query: trimmed, language: lang }),
-      });
+      try {
+        const res = await fetch('/api/google-search', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ query: trimmed, language: lang }),
+        });
 
-      const rawText = await res.text();
-      const contentType = res.headers.get('content-type') || '';
+        const rawText = await res.text();
+        const contentType = res.headers.get('content-type') || '';
 
-      if (!contentType.includes('application/json') || rawText.trimStart().startsWith('<')) {
-        throw new Error(
-          lang === 'bn'
-            ? 'সার্ভার এখনো আপডেট হয়নি। AI Studio-তে Publish/Update করে পেজ রিফ্রেশ দিন।'
-            : 'Search endpoint is not live yet. Publish to update and reload.',
+        if (seq !== latestSearchSeqRef.current) return;
+
+        if (!contentType.includes('application/json') || rawText.trimStart().startsWith('<')) {
+          throw new Error(
+            lang === 'bn'
+              ? 'সার্ভার এখনো আপডেট হয়নি। AI Studio-তে Publish করে পেজ রিফ্রেশ দিন।'
+              : 'Search endpoint is not live yet. Publish to update and reload.',
+          );
+        }
+
+        const data = JSON.parse(rawText) as {
+          summary?: string;
+          results?: SearchResultItem[];
+          error?: string;
+        };
+
+        if (!res.ok) {
+          throw new Error(data.error || 'Search failed');
+        }
+
+        setSummary(data.summary || '');
+        setResults(Array.isArray(data.results) ? data.results : []);
+      } catch (err) {
+        if (seq !== latestSearchSeqRef.current) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : lang === 'bn'
+              ? 'সার্চ করা যায়নি'
+              : 'Search failed',
         );
+      } finally {
+        if (seq === latestSearchSeqRef.current) {
+          setLoading(false);
+        }
       }
+    },
+    [lang],
+  );
 
-      const data = JSON.parse(rawText) as {
-        summary?: string;
-        results?: SearchResultItem[];
-        error?: string;
-      };
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Search failed');
-      }
-
-      setSummary(data.summary || '');
-      setResults(Array.isArray(data.results) ? data.results : []);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : lang === 'bn'
-            ? 'সার্চ করা যায়নি'
-            : 'Search failed',
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Automatic search-as-you-type when typing a word
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2 || browserUrl || normalizeAsUrlIfDomain(trimmed)) return;
+    const timer = setTimeout(() => {
+      void runSearch(trimmed, true);
+    }, 550);
+    return () => clearTimeout(timer);
+  }, [query, browserUrl, runSearch]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void runSearch(query);
+    void runSearch(query, false);
   };
 
   const handleCopySummary = async () => {

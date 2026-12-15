@@ -1,4 +1,4 @@
-import { Check, Download, Film, Image as ImageIcon, Lock, Sparkles } from 'lucide-react';
+import { Check, Download, Film, Image as ImageIcon, Layers, Lock, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   AdminMotionTemplateRecord,
@@ -22,6 +22,7 @@ interface ShowcaseHomeViewProps {
   onSelectHtmlEffect: (item: AdminMotionTemplateRecord) => void;
   onDeleteVideo: (id: string) => void;
   onOpenAdmin: () => void;
+  onOpenConnectHub?: () => void;
 }
 
 export function ShowcaseHomeView({
@@ -34,6 +35,7 @@ export function ShowcaseHomeView({
   onSelectHtmlEffect,
   onDeleteVideo,
   onOpenAdmin,
+  onOpenConnectHub,
 }: ShowcaseHomeViewProps) {
   const [localEffects, setLocalEffects] = useState<AdminMotionTemplateRecord[]>([]);
   const [downloadedMatId, setDownloadedMatId] = useState<string | null>(null);
@@ -58,9 +60,40 @@ export function ShowcaseHomeView({
   const hasNothing =
     uploadedEffects.length === 0 && materials.length === 0 && videos.length === 0;
 
+  const connectBanner = !compact && onOpenConnectHub ? (
+    <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FF5733]/25 bg-gradient-to-r from-[#FF5733]/[0.08] via-white/[0.02] to-transparent px-4 py-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#FF5733]/35 bg-[#FF5733]/15 text-[#FF5733]">
+          <Layers className="h-4 w-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="text-xs sm:text-sm font-bold text-white truncate">
+            {lang === 'bn'
+              ? 'আপনি কোন অ্যাপের সাথে কানেক্ট করতে চান?'
+              : 'Connect With Any App'}
+          </div>
+          <div className="text-[11px] text-[#9DA7B3] truncate">
+            {lang === 'bn'
+              ? 'পারমিশন দিয়ে CapCut, KineMaster বা ফোনের যেকোনো অ্যাপ অটো কানেক্ট করুন'
+              : 'Grant permission and auto-connect CapCut, KineMaster, or any installed app'}
+          </div>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={onOpenConnectHub}
+        className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#090B0F] hover:bg-white/90"
+      >
+        <span>{lang === 'bn' ? 'অ্যাপ কানেক্ট করুন' : 'Connect App'}</span>
+      </button>
+    </div>
+  ) : null;
+
   if (hasNothing) {
     return (
-      <div className="mx-auto max-w-[540px] py-10">
+      <div className="mx-auto max-w-[680px] space-y-4 py-6">
+        {connectBanner}
         <div className="glass-card flex flex-col items-center justify-center rounded-3xl px-6 py-12 text-center space-y-4">
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-[#FF5733]">
             <Sparkles className="h-5 w-5" />
@@ -92,7 +125,8 @@ export function ShowcaseHomeView({
   };
 
   return (
-    <div className={compact ? 'space-y-5' : 'mx-auto max-w-[1320px] space-y-8'}>
+    <div className={compact ? 'space-y-5' : 'mx-auto max-w-[1320px] space-y-6'}>
+      {connectBanner}
       {/* TEXT ANIMATION TEMPLATES */}
       {uploadedEffects.length > 0 && (
         <section className="space-y-3">

@@ -517,11 +517,10 @@ public class ChromaTypeJsBridge {
                 if (ri.activityInfo == null) continue;
                 String pkg = ri.activityInfo.packageName;
                 if (pkg == null || pkg.equals(selfPkg) || seen.contains(pkg)) continue;
+                if ("com.android.settings".equals(pkg) || "com.android.stk".equals(pkg) || "com.google.android.gms".equals(pkg)) continue;
                 seen.add(pkg);
 
-                boolean isSystem = (ri.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
                 boolean isKnownEditor = KNOWN_VIDEO_EDITORS.contains(pkg);
-                if (isSystem && !isKnownEditor) continue;
 
                 CharSequence labelCs = ri.loadLabel(pm);
                 String appName = labelCs != null ? labelCs.toString() : pkg;
@@ -613,9 +612,35 @@ public class ChromaTypeJsBridge {
     }
 
     @JavascriptInterface
+    public boolean launchAppByPackage(String packageName) {
+        if (packageName == null || packageName.trim().isEmpty()) return false;
+        String pkg = packageName.trim();
+        try {
+            if (Settings.canDrawOverlays(context)) {
+                Intent svc = new Intent(context, FloatingOverlayService.class);
+                svc.setAction(FloatingOverlayService.ACTION_REFRESH_CONFIG);
+                context.startForegroundService(svc);
+            }
+            PackageManager pm = context.getPackageManager();
+            Intent launchIntent = pm.getLaunchIntentForPackage(pkg);
+            if (launchIntent == null) return false;
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(launchIntent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
     public void stopFloatingService() {
         Intent intent = new Intent(context, FloatingOverlayService.class);
         context.stopService(intent);
+    }
+
+    @JavascriptInterface
+    public boolean canBrowseInOverlay() {
+        return (context instanceof FloatingOverlayService) || (context instanceof Activity);
     }
 
     @JavascriptInterface
@@ -623,6 +648,10 @@ public class ChromaTypeJsBridge {
         if (targetUrl == null || targetUrl.trim().isEmpty()) return;
         final String url = targetUrl.trim();
         new Handler(Looper.getMainLooper()).post(() -> {
+            if (context instanceof FloatingOverlayService) {
+                ((FloatingOverlayService) context).browseUrlInMiniWindow(url);
+                return;
+            }
             if (!(context instanceof Activity)) return;
             Activity act = (Activity) context;
             if (act.isFinishing() || act.isDestroyed()) return;
@@ -804,7 +833,9 @@ import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.HashSet;
 import java.util.List;
@@ -827,6 +858,11 @@ public class FloatingOverlayService extends Service {
 
     private LinearLayout miniWindowView;
     private WebView miniWebView;
+    private LinearLayout miniBrowserContainer;
+    private WebView miniBrowserWebView;
+    private TextView miniBrowserUrlLabel;
+    private ScrollView miniMediaScroll;
+    private LinearLayout miniMediaList;
     private TextView miniStatusLabel;
     private WindowManager.LayoutParams miniParams;
     private boolean miniExpanded = false;
@@ -1187,6 +1223,10 @@ public class FloatingOverlayService extends Service {
         ws.setJavaScriptCanOpenWindowsAutomatically(true);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
+        String miniUa = ws.getUserAgentString();
+        if (miniUa != null && miniUa.contains("; wv")) {
+            ws.setUserAgentString(miniUa.replace("; wv", ""));
+        }
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(miniWebView, true);
 
@@ -1196,12 +1236,95 @@ public class FloatingOverlayService extends Service {
         miniWebView.setBackgroundColor(Color.parseColor("#0B0E14"));
         miniWebView.loadUrl(MINI_STUDIO_URL);
 
+        // Embedded Overlay Browser inside Mini-Window so search results open directly over CapCut
+        miniBrowserContainer = new LinearLayout(this);
+        miniBrowserContainer.setOrientation(LinearLayout.VERTICAL);
+        miniBrowserContainer.setBackgroundColor(Color.parseColor("#07090D"));
+        miniBrowserContainer.setVisibility(View.GONE);
+
+        LinearLayout browserBar = new LinearLayout(this);
+        browserBar.setOrientation(LinearLayout.HORIZONTAL);
+        browserBar.setGravity(Gravity.CENTER_VERTICAL);
+        browserBar.setPadding(dp(8), dp(4), dp(8), dp(4));
+        browserBar.setBackgroundColor(Color.parseColor("#FF10141D"));
+
+        TextView bBackBtn = createHeaderIconBtn("←", Color.WHITE);
+        bBackBtn.setOnClickListener(v -> {
+            if (miniMediaScroll != null && miniMediaScroll.getVisibility() == View.VISIBLE) {
+                miniMediaScroll.setVisibility(View.GONE);
+            } else if (miniBrowserWebView != null && miniBrowserWebView.canGoBack()) {
+                miniBrowserWebView.goBack();
+            } else {
+                closeMiniBrowser();
+            }
+        });
+        browserBar.addView(bBackBtn);
+
+        miniBrowserUrlLabel = new TextView(this);
+        miniBrowserUrlLabel.setTextColor(Color.parseColor("#CBD5E1"));
+        miniBrowserUrlLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        miniBrowserUrlLabel.setSingleLine(true);
+        miniBrowserUrlLabel.setPadding(dp(6), 0, dp(6), 0);
+        browserBar.addView(miniBrowserUrlLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView bSaveBtn = createHeaderIconBtn("⬇", Color.parseColor("#34D399"));
+        bSaveBtn.setOnClickListener(v -> scanAndShowMiniMediaList());
+        browserBar.addView(bSaveBtn);
+
+        TextView bCloseBtn = createHeaderIconBtn("✕", Color.parseColor("#FF5733"));
+        bCloseBtn.setOnClickListener(v -> closeMiniBrowser());
+        browserBar.addView(bCloseBtn);
+
+        miniBrowserContainer.addView(browserBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
+
+        miniMediaScroll = new ScrollView(this);
+        miniMediaScroll.setBackgroundColor(Color.parseColor("#FF0E131B"));
+        miniMediaScroll.setVisibility(View.GONE);
+        miniMediaList = new LinearLayout(this);
+        miniMediaList.setOrientation(LinearLayout.VERTICAL);
+        miniMediaList.setPadding(dp(10), dp(8), dp(10), dp(8));
+        miniMediaScroll.addView(miniMediaList);
+        miniBrowserContainer.addView(miniMediaScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(160)));
+
+        miniBrowserWebView = new WebView(this);
+        WebSettings bws = miniBrowserWebView.getSettings();
+        bws.setJavaScriptEnabled(true);
+        bws.setDomStorageEnabled(true);
+        bws.setUseWideViewPort(true);
+        bws.setLoadWithOverviewMode(true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(miniBrowserWebView, true);
+        GalleryDownloadHelper.attachWebViewDownloadListener(this, miniBrowserWebView);
+        miniBrowserWebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String loadedUrl) {
+                if (miniBrowserUrlLabel != null && loadedUrl != null) {
+                    miniBrowserUrlLabel.setText(loadedUrl);
+                }
+            }
+        });
+        miniBrowserWebView.setOnLongClickListener(v -> {
+            WebView.HitTestResult hit = miniBrowserWebView.getHitTestResult();
+            if (hit != null && hit.getExtra() != null &&
+                (hit.getType() == WebView.HitTestResult.IMAGE_TYPE ||
+                 hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)) {
+                GalleryDownloadHelper.downloadUrlAsync(FloatingOverlayService.this, hit.getExtra(), null, "image/jpeg");
+                return true;
+            }
+            return false;
+        });
+        miniBrowserContainer.addView(miniBrowserWebView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        FrameLayout miniBodyFrame = new FrameLayout(this);
+        miniBodyFrame.addView(miniWebView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        miniBodyFrame.addView(miniBrowserContainer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout.LayoutParams webLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             0,
             1f
         );
-        miniWindowView.addView(miniWebView, webLp);
+        miniWindowView.addView(miniBodyFrame, webLp);
 
         miniParams = new WindowManager.LayoutParams(
             widthPx,
@@ -1275,6 +1398,75 @@ public class FloatingOverlayService extends Service {
         return btn;
     }
 
+    public void browseUrlInMiniWindow(final String targetUrl) {
+        monitorHandler.post(() -> {
+            if (targetUrl == null || targetUrl.trim().isEmpty()) return;
+            openMiniWindow();
+            if (miniBrowserContainer != null && miniBrowserWebView != null) {
+                if (miniMediaScroll != null) {
+                    miniMediaScroll.setVisibility(View.GONE);
+                }
+                if (miniBrowserUrlLabel != null) {
+                    miniBrowserUrlLabel.setText(targetUrl.trim());
+                }
+                miniBrowserContainer.setVisibility(View.VISIBLE);
+                miniBrowserWebView.loadUrl(targetUrl.trim());
+            }
+        });
+    }
+
+    private void closeMiniBrowser() {
+        if (miniMediaScroll != null) {
+            miniMediaScroll.setVisibility(View.GONE);
+        }
+        if (miniBrowserContainer != null) {
+            miniBrowserContainer.setVisibility(View.GONE);
+        }
+        if (miniBrowserWebView != null) {
+            miniBrowserWebView.loadUrl("about:blank");
+        }
+    }
+
+    private void scanAndShowMiniMediaList() {
+        if (miniBrowserWebView == null || miniMediaScroll == null || miniMediaList == null) return;
+        String scanJs = "(function(){var u=[];var seen={};document.querySelectorAll('img,video,source').forEach(function(el){var s=el.currentSrc||el.src||el.getAttribute('data-src');if(s&&s.indexOf('http')===0&&!seen[s]){seen[s]=1;u.push(s);}});return JSON.stringify(u.slice(0,20));})();";
+        miniBrowserWebView.evaluateJavascript(scanJs, rawJson -> {
+            try {
+                String cleaned = rawJson;
+                if (cleaned != null && cleaned.length() >= 2 && cleaned.charAt(0) == 34 && cleaned.charAt(cleaned.length() - 1) == 34) {
+                    cleaned = new org.json.JSONTokener(cleaned).nextValue().toString();
+                }
+                JSONArray arr = new JSONArray(cleaned == null ? "[]" : cleaned);
+                if (arr.length() == 0) {
+                    GalleryDownloadHelper.showToast(FloatingOverlayService.this, "এই পেজে ছবি/ভিডিও পাওয়া যায়নি", false);
+                    return;
+                }
+                miniMediaList.removeAllViews();
+                for (int i = 0; i < arr.length(); i++) {
+                    final String mediaUrl = arr.getString(i);
+                    String tail = mediaUrl.substring(mediaUrl.lastIndexOf('/') + 1);
+                    if (tail.contains("?")) tail = tail.substring(0, tail.indexOf('?'));
+                    TextView row = new TextView(FloatingOverlayService.this);
+                    row.setText("⬇  " + (i + 1) + ". " + (tail.isEmpty() ? mediaUrl : tail));
+                    row.setTextColor(Color.parseColor("#34D399"));
+                    row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                    row.setSingleLine(true);
+                    row.setPadding(dp(6), dp(8), dp(6), dp(8));
+                    row.setOnClickListener(v -> {
+                        String lower = mediaUrl.toLowerCase(java.util.Locale.US);
+                        String mime = (lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mov")) ? "video/mp4" : "image/jpeg";
+                        GalleryDownloadHelper.downloadUrlAsync(FloatingOverlayService.this, mediaUrl, null, mime);
+                        miniMediaScroll.setVisibility(View.GONE);
+                    });
+                    miniMediaList.addView(row);
+                }
+                miniMediaScroll.setVisibility(View.VISIBLE);
+            } catch (Exception e) {
+                GalleryDownloadHelper.showToast(FloatingOverlayService.this, "মিডিয়া স্ক্যান করা যায়নি", false);
+            }
+        });
+    }
+
     @Override
     public void onDestroy() {
         super.onDestroy();
@@ -1288,6 +1480,9 @@ public class FloatingOverlayService extends Service {
         }
         if (windowManager != null && miniWindowView != null) {
             try {
+                if (miniBrowserWebView != null) {
+                    miniBrowserWebView.destroy();
+                }
                 if (miniWebView != null) {
                     miniWebView.destroy();
                 }
@@ -1355,6 +1550,10 @@ public class MainActivity extends BridgeActivity {
         settings.setDomStorageEnabled(true);
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        String baseUa = settings.getUserAgentString();
+        if (baseUa != null && baseUa.contains("; wv")) {
+            settings.setUserAgentString(baseUa.replace("; wv", ""));
+        }
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);

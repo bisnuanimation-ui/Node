@@ -7,6 +7,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Plus,
   RefreshCw,
   Search,
   Share2,
@@ -15,7 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { AdminMotionTemplateRecord, SavedExportRecord, StudioLang } from '../types/studio';
 import {
@@ -35,12 +36,17 @@ interface InstalledAppInfo {
   isConnected?: boolean;
 }
 
-const FALLBACK_EDITORS: InstalledAppInfo[] = [
+const FALLBACK_APPS: InstalledAppInfo[] = [
   { packageName: 'com.lemon.lvoverseas', appName: 'CapCut', isKnownEditor: true },
+  { packageName: 'com.nexstreaming.app.kinemasterfree', appName: 'KineMaster', isKnownEditor: true },
   { packageName: 'com.camerasideas.instashot', appName: 'InShot', isKnownEditor: true },
   { packageName: 'com.frontrow.vlog', appName: 'VN Editor', isKnownEditor: true },
   { packageName: 'com.alightcreative.motion', appName: 'Alight Motion', isKnownEditor: true },
-  { packageName: 'com.nexstreaming.app.kinemasterfree', appName: 'KineMaster', isKnownEditor: true },
+  { packageName: 'com.zhiliaoapp.musically', appName: 'TikTok', isKnownEditor: true },
+  { packageName: 'com.instagram.android', appName: 'Instagram', isKnownEditor: true },
+  { packageName: 'com.facebook.katana', appName: 'Facebook' },
+  { packageName: 'com.google.android.youtube', appName: 'YouTube' },
+  { packageName: 'com.android.chrome', appName: 'Google Chrome' },
 ];
 
 const LOCAL_CONNECTED_KEY = 'chromatypestudio_connected_apps_v1';
@@ -144,7 +150,8 @@ export function FloatingCompanionHub({
   const [pipActive, setPipActive] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [appSearch, setAppSearch] = useState('');
-  const [apps, setApps] = useState<InstalledAppInfo[]>(FALLBACK_EDITORS);
+  const [customPkg, setCustomPkg] = useState('');
+  const [apps, setApps] = useState<InstalledAppInfo[]>(FALLBACK_APPS);
   const [connectedPkgs, setConnectedPkgs] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(LOCAL_CONNECTED_KEY);
@@ -167,43 +174,61 @@ export function FloatingCompanionHub({
     'documentPictureInPicture' in window &&
     Boolean((window as unknown as { documentPictureInPicture?: DocumentPipApi }).documentPictureInPicture);
 
-  const syncFromNative = () => {
-    if (!nativeBridge) return;
+  const syncFromNative = useCallback(() => {
+    const bridge = getAndroidNativeBridge();
+    if (!bridge) return;
     try {
-      setHasOverlayPerm(Boolean(nativeBridge.hasOverlayPermission?.()));
-      setHasUsagePerm(Boolean(nativeBridge.hasUsageStatsPermission?.()));
+      const overlayOk = Boolean(bridge.hasOverlayPermission?.());
+      const usageOk = Boolean(bridge.hasUsageStatsPermission?.());
+      setHasOverlayPerm(overlayOk);
+      setHasUsagePerm(usageOk);
 
-      const cfgRaw = nativeBridge.getOverlayConfigJson?.();
+      const cfgRaw = bridge.getOverlayConfigJson?.();
       if (cfgRaw) {
         const cfg = JSON.parse(cfgRaw) as {
           connectedPackages?: string[];
           onlyWhenConnected?: boolean;
           paused?: boolean;
         };
-        if (Array.isArray(cfg.connectedPackages) && cfg.connectedPackages.length > 0) {
+        if (Array.isArray(cfg.connectedPackages)) {
           setConnectedPkgs(cfg.connectedPackages);
         }
         setOnlyWhenConnected(cfg.onlyWhenConnected !== undefined ? Boolean(cfg.onlyWhenConnected) : true);
         setOverlayPaused(Boolean(cfg.paused));
       }
 
-      const appsRaw = nativeBridge.getInstalledAppsJson?.();
+      const appsRaw = bridge.getInstalledAppsJson?.();
       if (appsRaw) {
         const parsed = JSON.parse(appsRaw) as InstalledAppInfo[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           setApps(parsed);
         }
       }
+
+      if (overlayOk && usageOk) {
+        bridge.startFloatingService?.();
+      }
     } catch {
       // ignore bridge parse issues
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (open && isNative) {
-      syncFromNative();
-    }
-  }, [open, isNative]);
+    if (!open || !isNative) return;
+    syncFromNative();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        syncFromNative();
+      }
+    };
+    window.addEventListener('focus', syncFromNative);
+    document.addEventListener('visibilitychange', handleResume);
+    return () => {
+      window.removeEventListener('focus', syncFromNative);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [open, isNative, syncFromNative]);
 
   useEffect(() => {
     return () => {
@@ -237,16 +262,68 @@ export function FloatingCompanionHub({
     }
   };
 
-  const toggleAppConnect = (pkg: string) => {
+  const toggleAppConnect = (pkg: string, appLabel?: string) => {
     const exists = connectedPkgs.includes(pkg);
     const next = exists ? connectedPkgs.filter((p) => p !== pkg) : [...connectedPkgs, pkg];
     persistConnectedState(next, onlyWhenConnected, overlayPaused);
-    if (!exists && isNative && !hasUsagePerm) {
+
+    if (!exists && isNative) {
+      if (!hasOverlayPerm) {
+        setStatusMsg(
+          lang === 'bn'
+            ? `${appLabel || 'অ্যাপ'} যুক্ত হয়েছে — অটো চালু করতে "ওভারলে পারমিশন" দিন।`
+            : 'App connected — grant Overlay permission to show floating window.',
+        );
+      } else if (!hasUsagePerm) {
+        setStatusMsg(
+          lang === 'bn'
+            ? `${appLabel || 'অ্যাপ'} যুক্ত হয়েছে — অটো শনাক্ত করতে "অ্যাপ মনিটর পারমিশন" দিন।`
+            : 'App connected — grant Usage Access so this app auto-connects.',
+        );
+      } else {
+        setStatusMsg(
+          lang === 'bn'
+            ? `${appLabel || 'অ্যাপ'} অটো-কানেক্ট হয়েছে! এখন ওই অ্যাপ ওপেন করলেই ভাসমান বাটন আসবে।`
+            : `${appLabel || 'App'} is connected! Open it to see the floating window.`,
+        );
+      }
+    }
+  };
+
+  const handleAddCustomPackage = () => {
+    const pkg = customPkg.trim();
+    if (!pkg || !pkg.includes('.')) {
       setStatusMsg(
         lang === 'bn'
-          ? 'কানেক্ট করা অ্যাপ ওপেন হলে অটো বাটন দেখাতে Usage Access পারমিশন দিন।'
-          : 'Grant Usage Access so the floating button detects this app automatically.',
+          ? 'সঠিক প্যাকেজ নাম দিন (যেমন: com.example.app)'
+          : 'Enter a valid Android package name (e.g. com.example.app)',
       );
+      return;
+    }
+    if (!apps.some((a) => a.packageName === pkg)) {
+      setApps((prev) => [{ packageName: pkg, appName: pkg }, ...prev]);
+    }
+    if (!connectedPkgs.includes(pkg)) {
+      toggleAppConnect(pkg, pkg);
+    }
+    setCustomPkg('');
+  };
+
+  const handleLaunchConnectedApp = (pkg: string, appName: string) => {
+    if (!isNative) return;
+    if (!hasOverlayPerm) {
+      nativeBridge?.openOverlaySettings?.();
+      return;
+    }
+    const launched = nativeBridge?.launchAppByPackage?.(pkg);
+    if (!launched) {
+      setStatusMsg(
+        lang === 'bn'
+          ? `${appName} ফোনে ইনস্টল করা নেই বা খোলা যায়নি।`
+          : `${appName} could not be launched on this device.`,
+      );
+    } else {
+      onClose();
     }
   };
 
@@ -308,7 +385,13 @@ export function FloatingCompanionHub({
     }
   };
 
-  const filteredApps = apps.filter((app) =>
+  const customConnectedExtras: InstalledAppInfo[] = connectedPkgs
+    .filter((pkg) => !apps.some((a) => a.packageName === pkg))
+    .map((pkg) => ({ packageName: pkg, appName: pkg }));
+
+  const mergedApps = [...apps, ...customConnectedExtras];
+
+  const filteredApps = mergedApps.filter((app) =>
     `${app.appName} ${app.packageName}`.toLowerCase().includes(appSearch.trim().toLowerCase()),
   );
 
@@ -316,20 +399,27 @@ export function FloatingCompanionHub({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={lang === 'bn' ? 'কানেক্ট অ্যাপ ও ভাসমান উইন্ডো' : 'Connected Apps & Overlay'}
+      aria-label={lang === 'bn' ? 'যেকোনো অ্যাপ কানেক্ট করুন' : 'Connect Any App'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-md"
     >
-      <div className="glass-card flex max-h-[90vh] w-full max-w-[540px] flex-col overflow-hidden rounded-3xl shadow-2xl">
+      <div className="glass-card flex max-h-[92vh] w-full max-w-[560px] flex-col overflow-hidden rounded-3xl shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
-          <div className="flex items-center gap-2">
-            <PictureInPicture2 className="h-4 w-4 text-[#FF5733]" />
-            <h2 className="font-display text-base font-bold text-white">
-              {lang === 'bn' ? 'ভাসমান মিনি-উইন্ডো ও অ্যাপ কানেক্ট' : 'Floating Window & App Connect'}
-            </h2>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <PictureInPicture2 className="h-4 w-4 text-[#FF5733] shrink-0" />
+              <h2 className="font-display text-base font-bold text-white truncate">
+                {lang === 'bn' ? 'আপনি কোন অ্যাপের সাথে কানেক্ট করতে চান?' : 'Which App Do You Want to Connect?'}
+              </h2>
+            </div>
+            <p className="mt-0.5 text-[11px] text-[#8B949E]">
+              {lang === 'bn'
+                ? 'পারমিশন দিয়ে ফোনের যেকোনো অ্যাপ সিলেক্ট করলেই অটো কানেক্ট হবে'
+                : 'Grant permissions & pick any app to auto-connect overlay'}
+            </p>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {isNative && (
               <button
                 type="button"
@@ -352,42 +442,65 @@ export function FloatingCompanionHub({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-          {/* Native Permissions Status (only shown inside APK) */}
+          {/* Step 1: Permissions Card (Native APK) */}
           {isNative && (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => nativeBridge?.openOverlaySettings?.()}
-                className={`flex min-h-[44px] items-center justify-between rounded-2xl border px-3.5 py-2 text-left text-xs transition-colors ${
-                  hasOverlayPerm
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-                    : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                }`}
-              >
-                <span className="font-medium truncate">
-                  {lang === 'bn' ? 'ওভারলে পারমিশন' : 'Overlay Permission'}
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3 space-y-2.5">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-[#C9D1D9]">
+                <span>
+                  {lang === 'bn'
+                    ? '১. অটো কানেক্ট পারমিশন (দুইটি অন করুন)'
+                    : '1. Auto-Connect Permissions'}
                 </span>
-                <span className="font-semibold shrink-0">
-                  {hasOverlayPerm ? 'ON' : lang === 'bn' ? 'দিন' : 'Grant'}
+                <span
+                  className={
+                    hasOverlayPerm && hasUsagePerm ? 'text-emerald-400' : 'text-amber-300'
+                  }
+                >
+                  {hasOverlayPerm && hasUsagePerm
+                    ? lang === 'bn'
+                      ? 'সব রেডি ✓'
+                      : 'Ready ✓'
+                    : lang === 'bn'
+                      ? 'পারমিশন প্রয়োজন'
+                      : 'Required'}
                 </span>
-              </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => nativeBridge?.openUsageStatsSettings?.()}
-                className={`flex min-h-[44px] items-center justify-between rounded-2xl border px-3.5 py-2 text-left text-xs transition-colors ${
-                  hasUsagePerm
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-                    : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                }`}
-              >
-                <span className="font-medium truncate">
-                  {lang === 'bn' ? 'অ্যাপ মনিটর পারমিশন' : 'Usage Access'}
-                </span>
-                <span className="font-semibold shrink-0">
-                  {hasUsagePerm ? 'ON' : lang === 'bn' ? 'দিন' : 'Grant'}
-                </span>
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => nativeBridge?.openOverlaySettings?.()}
+                  className={`flex min-h-[44px] items-center justify-between rounded-xl border px-3.5 py-2 text-left text-xs transition-colors ${
+                    hasOverlayPerm
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                  }`}
+                >
+                  <span className="font-medium truncate">
+                    {lang === 'bn' ? 'ওভারলে পারমিশন' : 'Overlay Permission'}
+                  </span>
+                  <span className="font-semibold shrink-0">
+                    {hasOverlayPerm ? 'ON ✓' : lang === 'bn' ? 'পারমিশন দিন →' : 'Grant →'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => nativeBridge?.openUsageStatsSettings?.()}
+                  className={`flex min-h-[44px] items-center justify-between rounded-xl border px-3.5 py-2 text-left text-xs transition-colors ${
+                    hasUsagePerm
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                  }`}
+                >
+                  <span className="font-medium truncate">
+                    {lang === 'bn' ? 'অ্যাপ মনিটর পারমিশন' : 'Usage Access'}
+                  </span>
+                  <span className="font-semibold shrink-0">
+                    {hasUsagePerm ? 'ON ✓' : lang === 'bn' ? 'পারমিশন দিন →' : 'Grant →'}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -397,7 +510,7 @@ export function FloatingCompanionHub({
               <button
                 type="button"
                 onClick={handleOpenFloatingWindow}
-                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#090B0F] hover:bg-white/90 whitespace-nowrap"
+                className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#090B0F] hover:bg-white/90 whitespace-nowrap"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 <span>
@@ -421,7 +534,7 @@ export function FloatingCompanionHub({
                   onToggleFloatingOrb(!floatingOrbEnabled);
                 }
               }}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border px-4 text-xs font-semibold whitespace-nowrap ${
+              className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border px-4 text-xs font-semibold whitespace-nowrap ${
                 (isNative ? !overlayPaused : floatingOrbEnabled)
                   ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
                   : 'border-white/10 bg-white/[0.04] text-[#C9D1D9]'
@@ -446,22 +559,22 @@ export function FloatingCompanionHub({
             <button
               type="button"
               onClick={handleShareLatest}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-4 text-xs font-medium text-white hover:border-white/25 whitespace-nowrap"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-4 text-xs font-medium text-white hover:border-white/25 whitespace-nowrap"
             >
               <Share2 className="h-3.5 w-3.5 text-[#FF5733]" />
               <span>{lang === 'bn' ? 'শেয়ার' : 'Share'}</span>
             </button>
           </div>
 
-          {/* Connected Apps Selector */}
+          {/* Step 2: Any Installed App Picker */}
           <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#FF5733]" />
                 <span>
                   {lang === 'bn'
-                    ? `কানেক্টেড অ্যাপ (${connectedPkgs.length})`
-                    : `Connected Apps (${connectedPkgs.length})`}
+                    ? `২. অ্যাপ বেছে নিন (${connectedPkgs.length}টি কানেক্টেড)`
+                    : `2. Select Any App (${connectedPkgs.length} Connected)`}
                 </span>
               </div>
 
@@ -488,60 +601,110 @@ export function FloatingCompanionHub({
               )}
             </div>
 
-            {apps.length > 5 && (
-              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3">
-                <Search className="h-3.5 w-3.5 text-[#8B949E]" />
-                <input
-                  type="search"
-                  value={appSearch}
-                  onChange={(e) => setAppSearch(e.target.value)}
-                  placeholder={lang === 'bn' ? 'অ্যাপ খুঁজুন...' : 'Filter apps...'}
-                  className="min-h-[36px] w-full bg-transparent text-xs text-white placeholder-[#6E7681] focus:outline-none"
-                />
-              </div>
-            )}
+            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3">
+              <Search className="h-3.5 w-3.5 text-[#8B949E] shrink-0" />
+              <input
+                type="search"
+                value={appSearch}
+                onChange={(e) => setAppSearch(e.target.value)}
+                placeholder={
+                  lang === 'bn'
+                    ? 'ফোনের যেকোনো অ্যাপ খুঁজুন (CapCut, YouTube, TikTok...)'
+                    : 'Search any phone app...'
+                }
+                className="min-h-[36px] w-full bg-transparent text-xs text-white placeholder-[#6E7681] focus:outline-none"
+              />
+            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[240px] overflow-y-auto pr-1">
               {filteredApps.map((app) => {
                 const isConnected = connectedPkgs.includes(app.packageName);
                 return (
-                  <button
+                  <div
                     key={app.packageName}
-                    type="button"
-                    onClick={() => toggleAppConnect(app.packageName)}
-                    className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
+                    className={`flex min-h-[46px] items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-colors ${
                       isConnected
                         ? 'border-emerald-500/45 bg-emerald-500/12 text-white'
-                        : 'border-white/[0.07] bg-white/[0.02] text-[#C9D1D9] hover:border-white/20'
+                        : 'border-white/[0.07] bg-white/[0.02] text-[#C9D1D9]'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold">{app.appName}</div>
-                      {app.isKnownEditor && (
-                        <div className="text-[10px] text-[#8B949E]">Video Editor</div>
-                      )}
-                    </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        isConnected
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-white/[0.06] text-[#9DA7B3]'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => toggleAppConnect(app.packageName, app.appName)}
+                      className="flex-1 min-w-0 text-left"
                     >
-                      {isConnected && <Check className="h-2.5 w-2.5" />}
-                      <span>
-                        {isConnected
-                          ? lang === 'bn'
-                            ? 'যুক্ত'
-                            : 'Linked'
-                          : lang === 'bn'
-                            ? 'যুক্ত করুন'
-                            : 'Connect'}
-                      </span>
-                    </span>
-                  </button>
+                      <div className="truncate text-xs font-semibold">{app.appName}</div>
+                      <div className="truncate text-[10px] text-[#8B949E]">
+                        {app.isKnownEditor ? 'Video / Media App' : app.packageName}
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isNative && isConnected && (
+                        <button
+                          type="button"
+                          onClick={() => handleLaunchConnectedApp(app.packageName, app.appName)}
+                          className="inline-flex h-7 items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 text-[10px] font-semibold text-white hover:bg-white/20"
+                          title={lang === 'bn' ? 'অ্যাপটি ওপেন করুন' : 'Open app'}
+                        >
+                          <span>{lang === 'bn' ? 'খুলুন' : 'Open'}</span>
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => toggleAppConnect(app.packageName, app.appName)}
+                        className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10px] font-semibold ${
+                          isConnected
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-white/[0.07] text-[#E6EDF3] hover:bg-white/15'
+                        }`}
+                      >
+                        {isConnected && <Check className="h-2.5 w-2.5" />}
+                        <span>
+                          {isConnected
+                            ? lang === 'bn'
+                              ? 'যুক্ত'
+                              : 'Linked'
+                            : lang === 'bn'
+                              ? 'কানেক্ট'
+                              : 'Connect'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 );
               })}
+            </div>
+
+            {/* Optional Custom Package Connector */}
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="text"
+                value={customPkg}
+                onChange={(e) => setCustomPkg(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCustomPackage();
+                  }
+                }}
+                placeholder={
+                  lang === 'bn'
+                    ? 'কাস্টম প্যাকেজ নাম (ঐচ্ছিক, যেমন com.example.app)'
+                    : 'Custom package ID (optional)'
+                }
+                className="min-h-[34px] flex-1 rounded-xl border border-white/10 bg-black/30 px-3 text-[11px] text-white placeholder-[#6E7681] focus:border-[#FF5733] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomPackage}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-white/10 bg-white/[0.06] px-3 text-[11px] font-semibold text-white hover:border-[#FF5733]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{lang === 'bn' ? 'যোগ করুন' : 'Add'}</span>
+              </button>
             </div>
           </div>
 
@@ -561,7 +724,11 @@ export function FloatingCompanionHub({
             </div>
           )}
 
-          {statusMsg && <p className="text-xs text-emerald-300">{statusMsg}</p>}
+          {statusMsg && (
+            <p className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+              {statusMsg}
+            </p>
+          )}
 
           <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-3">
             <a

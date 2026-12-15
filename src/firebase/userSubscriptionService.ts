@@ -252,6 +252,39 @@ export function getRemainingDays(expiresAtMs: number): number {
   return Math.max(1, Math.ceil(diff / (24 * 60 * 60 * 1000)));
 }
 
+export function getPlanDisplayNameBn(planType: UserPlanType, isAdmin = false): string {
+  if (isAdmin) return 'অ্যাডমিন আনলিমিটেড প্রিমিয়াম';
+  switch (planType) {
+    case 'monthly_1':
+      return '১ মাস প্রিমিয়াম প্যাক';
+    case 'monthly_2':
+      return '২ মাস প্রিমিয়াম প্যাক';
+    case 'monthly_3':
+      return '৩ মাস প্রিমিয়াম প্যাক';
+    case 'trial':
+      return '৭ দিন ফ্রি ট্রায়াল';
+    default:
+      return 'মেয়াদ শেষ';
+  }
+}
+
+export function formatRemainingValidityBn(expiresAtMs: number, isAdmin = false): string {
+  if (isAdmin) return 'আজীবন সক্রিয় (সীমাহীন)';
+  const totalDays = getRemainingDays(expiresAtMs);
+  if (totalDays <= 0) return 'মেয়াদ শেষ হয়েছে';
+
+  const years = Math.floor(totalDays / 365);
+  const remAfterYears = totalDays % 365;
+  const months = Math.floor(remAfterYears / 30);
+  const days = remAfterYears % 30;
+
+  const parts: string[] = [];
+  if (years > 0) parts.push(`${years} বছর`);
+  if (months > 0) parts.push(`${months} মাস`);
+  if (days > 0 || parts.length === 0) parts.push(`${days} দিন`);
+  return `${parts.join(' ')} বাকি`;
+}
+
 export function buildWhatsAppPurchaseUrl(
   userEmail: string,
   plan?: SubscriptionPlanOption,

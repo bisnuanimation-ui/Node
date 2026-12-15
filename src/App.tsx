@@ -315,6 +315,7 @@ function StudioApp() {
             }}
             onDeleteVideo={handleDeleteGalleryItem}
             onOpenAdmin={() => setActiveView('admin')}
+            onOpenConnectHub={() => setFloatingHubOpen(true)}
           />
         )}
 
@@ -324,6 +325,14 @@ function StudioApp() {
             items={galleryItems}
             onDelete={handleDeleteGalleryItem}
             onGoToEffects={() => setActiveView('showcase')}
+            userEmail={user.email}
+            userName={user.displayName}
+            userPhotoUrl={user.photoURL}
+            profile={userProfile}
+            isAdmin={isAdminUser}
+            onOpenUpgradePlan={() => setShowPlanModal(true)}
+            onSwitchGoogleAccount={handleSignIn}
+            onSignOut={handleSignOut}
           />
         )}
 
