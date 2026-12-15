@@ -623,7 +623,7 @@ public class ChromaTypeJsBridge {
         "(function(){var u=[];var seen={};function add(s){if(!s||typeof s!=='string')return;if(s.indexOf('//')===0)s=location.protocol+s;if(s.indexOf('http')!==0)return;if(!seen[s]){seen[s]=1;u.push(s);}}" +
         "document.querySelectorAll('video,audio,source').forEach(function(el){add(el.currentSrc||el.src||el.getAttribute('data-src'));});" +
         "document.querySelectorAll('img').forEach(function(el){add(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original'));});" +
-        "document.querySelectorAll('a[href]').forEach(function(a){var h=a.href||'';if(a.hasAttribute('download')||/\\.(mp4|webm|mov|m4v|mkv|mp3|m4a|wav|ogg|jpg|jpeg|png|webp|gif|pdf|zip|rar|7z|apk|docx?)(\\?|$)/i.test(h)){add(h);}});" +
+        "document.querySelectorAll('a[href]').forEach(function(a){var h=a.href||'';if(a.hasAttribute('download')||/[.](mp4|webm|mov|m4v|mkv|mp3|m4a|wav|ogg|jpg|jpeg|png|webp|gif|pdf|zip|rar|7z|apk|docx?)([?]|$)/i.test(h)){add(h);}});" +
         "return JSON.stringify(u.slice(0,30));})();";
 
     private static final Set<String> KNOWN_VIDEO_EDITORS = new HashSet<>(Arrays.asList(
@@ -947,7 +947,9 @@ public class ChromaTypeJsBridge {
             ProgressBar progressBar = new ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal);
             progressBar.setMax(100);
             progressBar.setIndeterminate(false);
-            progressBar.getProgressDrawable().setColorFilter(Color.parseColor("#FF5733"), android.graphics.PorterDuff.Mode.SRC_IN);
+            if (progressBar.getProgressDrawable() != null) {
+                progressBar.getProgressDrawable().setColorFilter(Color.parseColor("#FF5733"), android.graphics.PorterDuff.Mode.SRC_IN);
+            }
 
             TextView backBtn = new TextView(act);
             backBtn.setText("←");
@@ -1750,7 +1752,9 @@ public class FloatingOverlayService extends Service {
         miniBrowserProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         miniBrowserProgress.setMax(100);
         miniBrowserProgress.setVisibility(View.GONE);
-        miniBrowserProgress.getProgressDrawable().setColorFilter(Color.parseColor("#FF5733"), android.graphics.PorterDuff.Mode.SRC_IN);
+        if (miniBrowserProgress.getProgressDrawable() != null) {
+            miniBrowserProgress.getProgressDrawable().setColorFilter(Color.parseColor("#FF5733"), android.graphics.PorterDuff.Mode.SRC_IN);
+        }
         miniBrowserContainer.addView(miniBrowserProgress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
 
         miniMediaScroll = new ScrollView(this);
