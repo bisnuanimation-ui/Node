@@ -245,7 +245,15 @@ async function startServer() {
               ? 'image/png'
               : ext === 'jpg' || ext === 'jpeg'
                 ? 'image/jpeg'
-                : 'video/mp4';
+                : ext === 'wav'
+                  ? 'audio/wav'
+                  : ext === 'mp3'
+                    ? 'audio/mpeg'
+                    : ext === 'ogg'
+                      ? 'audio/ogg'
+                      : ext === 'm4a'
+                        ? 'audio/mp4'
+                        : 'video/mp4';
 
       const token = cacheRenderedVideo(body, mimeType, safeName);
       res.json({
@@ -1301,6 +1309,154 @@ Requirements for fixedHtml, fixedCss, fixedJs:
     }
   });
 
+  app.post('/api/generate-sfx', express.json({ limit: '256kb' }), async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'GEMINI_API_KEY is not configured. Add your Gemini API key in Settings > Secrets to generate AI sound effects.',
+      });
+      return;
+    }
+
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim().slice(0, 320) : '';
+    const requestedDuration = Number(req.body?.durationSec);
+    const targetDuration =
+      Number.isFinite(requestedDuration) && requestedDuration >= 0.4 && requestedDuration <= 5
+        ? Number(requestedDuration.toFixed(2))
+        : 1.8;
+    const acousticStyle =
+      typeof req.body?.acousticStyle === 'string'
+        ? req.body.acousticStyle.trim().slice(0, 32)
+        : 'cinematic';
+    const requestedModel = typeof req.body?.model === 'string' ? req.body.model.trim() : '';
+    const modelName =
+      requestedModel === 'gemini-3.5-flash-lite' || requestedModel === 'gemini-4-hydrogen'
+        ? requestedModel
+        : 'gemini-4-hydrogen';
+    const langLabel = req.body?.language === 'en' ? 'English' : 'Bengali';
+
+    if (!prompt) {
+      res.status(400).json({ error: 'Describe the sound effect you want to generate.' });
+      return;
+    }
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: modelName,
+        store: false,
+        system_instruction:
+          'You are a Hollywood cinema foley engineer and physical-modeling sound designer. Design layered Web Audio acoustic synthesis recipes using realistic FM metallic overtones, multi-band filtered noise textures, stereo spatial panning, soft analog saturation, impulse transients, and room convolution reverb so sounds feel organic, physical, crisp, and cinema-ready.',
+        input: `Design a realistic, studio-grade multi-layer acoustic foley recipe for this sound effect:
+Description: "${prompt}"
+Target Duration (seconds): ${targetDuration}
+Acoustic Space Style: ${acousticStyle} ("cinematic" = rich studio hall reverb & wide stereo; "natural" = tight realistic room; "punch" = tight dry transient + analog drive)
+Title Language: ${langLabel}
+
+Acoustic Design Rules for REAL-SOUNDING Original Foley:
+- Combine 3 to 6 nuanced layers ("tone", "noise", or "sub") with realistic physical timing offsets:
+  1. Transient/attack click or air burst ("noise" with short 0.015s–0.08s burst, bandpass/highpass) for tactile realism (e.g. camera shutter, pop, wood/metal strike, water drop).
+  2. Body texture ("noise" with pink/brown color + resonant swept bandpass/lowpass filter + stereo panStart -> panEnd) for wind, whoosh, rain, fire crackle, cloth, or glass texture.
+  3. Harmonic / FM core ("tone" with fmRatio 1.4–7.5 and fmIndex 20–350 for metallic chimes, crystal sparkles, sword/coin rings, thunder crack, sci-fi zaps, or clean sine/triangle with unisonCents 6–18 for warm bells & risers).
+  4. Weight/depth ("sub" 32Hz–130Hz pitch drop) for cinema hits, thunder boom, footsteps, bass drops.
+- Set reverbMix (0.1 to 0.55), reverbDecaySec (0.25 to 2.2), drive (0.0 to 0.45 analog warmth), and echoMix (0.0 to 0.35) appropriately for realism.
+- Give a short natural 2-4 word title in ${langLabel} and a concise 1-sentence acoustic summary.`,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              summary: { type: 'string' },
+              durationSec: { type: 'number' },
+              masterGain: { type: 'number' },
+              reverbMix: { type: 'number' },
+              reverbDecaySec: { type: 'number' },
+              drive: { type: 'number' },
+              echoMix: { type: 'number' },
+              echoDelayMs: { type: 'number' },
+              echoFeedback: { type: 'number' },
+              layers: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', description: 'tone, noise, or sub' },
+                    waveform: {
+                      type: 'string',
+                      description: 'sine, triangle, sawtooth, or square',
+                    },
+                    noiseColor: { type: 'string', description: 'white, pink, or brown' },
+                    startTime: { type: 'number' },
+                    duration: { type: 'number' },
+                    freqStart: { type: 'number' },
+                    freqEnd: { type: 'number' },
+                    freqCurve: { type: 'string', description: 'linear or exponential' },
+                    filterType: {
+                      type: 'string',
+                      description: 'none, lowpass, highpass, or bandpass',
+                    },
+                    filterFreqStart: { type: 'number' },
+                    filterFreqEnd: { type: 'number' },
+                    filterQ: { type: 'number' },
+                    attackSec: { type: 'number' },
+                    decaySec: { type: 'number' },
+                    gain: { type: 'number' },
+                    lfoRateHz: { type: 'number' },
+                    lfoDepth: { type: 'number' },
+                    fmRatio: { type: 'number' },
+                    fmIndex: { type: 'number' },
+                    panStart: { type: 'number' },
+                    panEnd: { type: 'number' },
+                    unisonCents: { type: 'number' },
+                  },
+                  required: [
+                    'kind',
+                    'waveform',
+                    'noiseColor',
+                    'startTime',
+                    'duration',
+                    'freqStart',
+                    'freqEnd',
+                    'freqCurve',
+                    'filterType',
+                    'filterFreqStart',
+                    'filterFreqEnd',
+                    'filterQ',
+                    'attackSec',
+                    'decaySec',
+                    'gain',
+                  ],
+                },
+              },
+            },
+            required: [
+              'title',
+              'summary',
+              'durationSec',
+              'masterGain',
+              'reverbMix',
+              'reverbDecaySec',
+              'drive',
+              'echoMix',
+              'echoDelayMs',
+              'echoFeedback',
+              'layers',
+            ],
+          },
+        },
+      });
+
+      const rawJson = (interaction.output_text ?? '{}').trim();
+      const recipe = JSON.parse(rawJson);
+      res.json({ recipe, modelUsed: modelName });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to generate AI sound effect.';
+      res.status(502).json({ error: msg });
+    }
+  });
+
   app.post(
     '/api/render',
     express.raw({ type: 'application/octet-stream', limit: '150mb' }),
@@ -1487,6 +1643,21 @@ Requirements for fixedHtml, fixedCss, fixedJs:
     process.env.DISABLE_HMR = process.env.DISABLE_HMR || 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
+      plugins: [
+        {
+          name: 'disable-vite-hmr-ws-in-studio',
+          enforce: 'post',
+          transform(code: string, id: string) {
+            if (id.replace(/\\/g, '/').endsWith('/vite/dist/client/client.mjs')) {
+              return code.replace(
+                /new WebSocket\([^)]*\)/g,
+                '({ addEventListener() {}, removeEventListener() {}, send() {}, close() {}, readyState: 1, OPEN: 1 })',
+              );
+            }
+            return null;
+          },
+        },
+      ],
       server: {
         middlewareMode: true,
         hmr: false,

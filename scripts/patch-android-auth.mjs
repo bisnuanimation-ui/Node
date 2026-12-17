@@ -31,8 +31,11 @@ const updatedManifest = `<?xml version="1.0" encoding="utf-8"?>
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
@@ -44,6 +47,9 @@ const updatedManifest = `<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -577,10 +583,15 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
+import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -598,6 +609,9 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -607,8 +621,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -641,9 +658,18 @@ public class ChromaTypeJsBridge {
     ));
 
     private final Context context;
+    private final WebView targetWebView;
+    private TextToSpeech ttsEngine = null;
+    private volatile boolean ttsReady = false;
+    private final Map<String, File> pendingTtsWavFiles = Collections.synchronizedMap(new HashMap<>());
 
     public ChromaTypeJsBridge(Context context) {
+        this(context, null);
+    }
+
+    public ChromaTypeJsBridge(Context context, WebView webView) {
         this.context = context;
+        this.targetWebView = webView;
     }
 
     private void startNewTaskActivity(Intent intent) {
@@ -1211,6 +1237,339 @@ public class ChromaTypeJsBridge {
     @JavascriptInterface
     public void shareMediaUrl(String fileUrl, String filename, String mimeType) {
         GalleryDownloadHelper.shareUrlOrFileAsync(context, fileUrl, filename, mimeType);
+    }
+
+    private Voice selectBestOfflineVoice(String safeLang) {
+        if (ttsEngine == null || !ttsReady) return null;
+        try {
+            Set<Voice> voices = ttsEngine.getVoices();
+            if (voices == null || voices.isEmpty()) return null;
+            String wantFull = safeLang.toLowerCase(Locale.US);
+            String wantPrefix = wantFull.contains("-") ? wantFull.substring(0, wantFull.indexOf('-')) : wantFull;
+            Voice best = null;
+            int bestScore = -1;
+            for (Voice v : voices) {
+                if (v == null || v.getLocale() == null) continue;
+                String vTag = v.getLocale().toLanguageTag().toLowerCase(Locale.US);
+                String vLang = v.getLocale().getLanguage().toLowerCase(Locale.US);
+                if (!vTag.startsWith(wantPrefix) && !vLang.equals(wantPrefix)) continue;
+
+                int score = 0;
+                if (!v.isNetworkConnectionRequired()) score += 60;
+                if (vTag.equals(wantFull)) score += 25;
+                if (v.getQuality() >= Voice.QUALITY_VERY_HIGH) score += 45;
+                else if (v.getQuality() >= Voice.QUALITY_HIGH) score += 32;
+                else if (v.getQuality() >= Voice.QUALITY_NORMAL) score += 18;
+                String vName = v.getName() != null ? v.getName().toLowerCase(Locale.US) : "";
+                if (vName.contains("neural") || vName.contains("natural") || vName.contains("wavenet")) score += 20;
+                if (vName.contains("google") || vName.contains("-x-") || vName.contains("local")) score += 12;
+
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = v;
+                }
+            }
+            if (best != null) {
+                ttsEngine.setVoice(best);
+            }
+            return best;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void dispatchJsCallback(String jsCall) {
+        if (targetWebView == null) return;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                targetWebView.evaluateJavascript(jsCall, null);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void ensureTtsInitialized(Runnable onReady) {
+        if (ttsEngine != null && ttsReady) {
+            onReady.run();
+            return;
+        }
+        if (ttsEngine == null) {
+            ttsReady = false;
+            ttsEngine = new TextToSpeech(context.getApplicationContext(), status -> {
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true;
+                    ttsEngine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String utteranceId) {}
+
+                        @Override
+                        public void onDone(String utteranceId) {
+                            File wavFile = pendingTtsWavFiles.remove(utteranceId);
+                            if (wavFile != null && wavFile.exists()) {
+                                new Thread(() -> {
+                                    try (FileInputStream fis = new FileInputStream(wavFile);
+                                         ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                                        byte[] buf = new byte[16384];
+                                        int n;
+                                        while ((n = fis.read(buf)) != -1) {
+                                            bos.write(buf, 0, n);
+                                        }
+                                        String b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+                                        dispatchJsCallback(
+                                            "window.__onChromaTtsWavReady && window.__onChromaTtsWavReady("
+                                                + JSONObject.quote(utteranceId) + ","
+                                                + JSONObject.quote(b64) + ");"
+                                        );
+                                    } catch (Exception e) {
+                                        dispatchJsCallback(
+                                            "window.__onChromaTtsWavError && window.__onChromaTtsWavError("
+                                                + JSONObject.quote(utteranceId) + ");"
+                                        );
+                                    } finally {
+                                        try { wavFile.delete(); } catch (Exception ignored) {}
+                                    }
+                                }).start();
+                            }
+                        }
+
+                        @Override
+                        public void onError(String utteranceId) {
+                            File wavFile = pendingTtsWavFiles.remove(utteranceId);
+                            if (wavFile != null) {
+                                try { wavFile.delete(); } catch (Exception ignored) {}
+                            }
+                            dispatchJsCallback(
+                                "window.__onChromaTtsWavError && window.__onChromaTtsWavError("
+                                    + JSONObject.quote(utteranceId) + ");"
+                            );
+                        }
+                    });
+                    onReady.run();
+                }
+            });
+        }
+    }
+
+    private String configureLanguageAndBestVoice(
+        String langTag,
+        String preferredVoiceName,
+        float pitch,
+        float rate
+    ) {
+        String safeLang = (langTag == null || langTag.trim().isEmpty()) ? "bn-BD" : langTag.trim();
+        Locale targetLocale = Locale.forLanguageTag(safeLang);
+        int langAvail = ttsEngine.setLanguage(targetLocale);
+        if (langAvail == TextToSpeech.LANG_MISSING_DATA || langAvail == TextToSpeech.LANG_NOT_SUPPORTED) {
+            if (safeLang.startsWith("bn")) {
+                int fallbackBn = ttsEngine.setLanguage(Locale.forLanguageTag("bn-IN"));
+                if (fallbackBn == TextToSpeech.LANG_MISSING_DATA || fallbackBn == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    ttsEngine.setLanguage(Locale.US);
+                }
+            } else {
+                ttsEngine.setLanguage(Locale.US);
+            }
+        }
+        boolean matchedSpecific = false;
+        if (preferredVoiceName != null && !preferredVoiceName.trim().isEmpty()) {
+            try {
+                Set<Voice> voices = ttsEngine.getVoices();
+                if (voices != null) {
+                    for (Voice v : voices) {
+                        if (v != null && preferredVoiceName.trim().equals(v.getName())) {
+                            ttsEngine.setVoice(v);
+                            matchedSpecific = true;
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (!matchedSpecific) {
+            selectBestOfflineVoice(safeLang);
+        }
+        ttsEngine.setPitch(Math.max(0.5f, Math.min(2.0f, pitch)));
+        ttsEngine.setSpeechRate(Math.max(0.5f, Math.min(2.0f, rate)));
+        return safeLang;
+    }
+
+    private void speakWithEngine(
+        String cleanText,
+        String langTag,
+        String voiceName,
+        float pitch,
+        float rate,
+        float volume
+    ) {
+        if (ttsEngine == null || !ttsReady) return;
+        try {
+            configureLanguageAndBestVoice(langTag, voiceName, pitch, rate);
+            Bundle params = new Bundle();
+            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, Math.max(0f, Math.min(1f, volume)));
+            ttsEngine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, "ct_tts_" + System.currentTimeMillis());
+        } catch (Exception ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public boolean speakOfflineTts(
+        String text,
+        String langTag,
+        float pitch,
+        float rate,
+        float volume
+    ) {
+        return speakOfflineTtsWithVoice(text, "", langTag, pitch, rate, volume);
+    }
+
+    @JavascriptInterface
+    public boolean speakOfflineTtsWithVoice(
+        String text,
+        String voiceName,
+        String langTag,
+        float pitch,
+        float rate,
+        float volume
+    ) {
+        final String cleanText = text == null ? "" : text.trim();
+        if (cleanText.isEmpty()) return false;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                ensureTtsInitialized(() -> speakWithEngine(cleanText, langTag, voiceName, pitch, rate, volume));
+            } catch (Exception ignored) {
+            }
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public boolean synthesizeOfflineTtsToWav(
+        String text,
+        String langTag,
+        float pitch,
+        float rate,
+        String requestId
+    ) {
+        return synthesizeOfflineTtsWithVoiceToWav(text, "", langTag, pitch, rate, requestId);
+    }
+
+    @JavascriptInterface
+    public boolean synthesizeOfflineTtsWithVoiceToWav(
+        String text,
+        String voiceName,
+        String langTag,
+        float pitch,
+        float rate,
+        String requestId
+    ) {
+        final String cleanText = text == null ? "" : text.trim();
+        final String safeId = (requestId == null || requestId.trim().isEmpty())
+            ? ("tts_wav_" + System.currentTimeMillis())
+            : requestId.trim();
+        if (cleanText.isEmpty()) return false;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                ensureTtsInitialized(() -> {
+                    try {
+                        configureLanguageAndBestVoice(langTag, voiceName, pitch, rate);
+                        File outFile = new File(context.getCacheDir(), safeId + ".wav");
+                        if (outFile.exists()) outFile.delete();
+                        pendingTtsWavFiles.put(safeId, outFile);
+                        Bundle params = new Bundle();
+                        int rc = ttsEngine.synthesizeToFile(cleanText, params, outFile, safeId);
+                        if (rc != TextToSpeech.SUCCESS) {
+                            pendingTtsWavFiles.remove(safeId);
+                            dispatchJsCallback(
+                                "window.__onChromaTtsWavError && window.__onChromaTtsWavError("
+                                    + JSONObject.quote(safeId) + ");"
+                            );
+                        }
+                    } catch (Exception e) {
+                        pendingTtsWavFiles.remove(safeId);
+                        dispatchJsCallback(
+                            "window.__onChromaTtsWavError && window.__onChromaTtsWavError("
+                                + JSONObject.quote(safeId) + ");"
+                        );
+                    }
+                });
+            } catch (Exception ignored) {
+            }
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public String getBestVoiceModelInfo(String langTag) {
+        try {
+            if (ttsEngine == null || !ttsReady) {
+                return "Android Neural Offline TTS";
+            }
+            Voice v = selectBestOfflineVoice((langTag == null || langTag.isEmpty()) ? "bn-BD" : langTag);
+            if (v != null) {
+                String mode = v.isNetworkConnectionRequired() ? "Online" : "Offline";
+                return v.getLocale().toLanguageTag() + " · " + v.getName() + " (" + mode + ")";
+            }
+        } catch (Exception ignored) {
+        }
+        return "Android Offline TTS";
+    }
+
+    @JavascriptInterface
+    public String listOfflineVoiceModelsJson() {
+        try {
+            if (ttsEngine == null) {
+                new Handler(Looper.getMainLooper()).post(() -> ensureTtsInitialized(() -> {}));
+                return "[]";
+            }
+            if (!ttsReady) return "[]";
+            Set<Voice> voices = ttsEngine.getVoices();
+            if (voices == null) return "[]";
+            JSONArray out = new JSONArray();
+            for (Voice v : voices) {
+                if (v == null || v.getLocale() == null) continue;
+                String tag = v.getLocale().toLanguageTag();
+                String low = tag.toLowerCase(Locale.US);
+                if (!low.startsWith("bn") && !low.startsWith("en") && !low.startsWith("hi")) continue;
+                JSONObject obj = new JSONObject();
+                obj.put("name", v.getName());
+                obj.put("lang", tag);
+                obj.put("quality", v.getQuality());
+                obj.put("offline", !v.isNetworkConnectionRequired());
+                out.put(obj);
+            }
+            return out.toString();
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    @JavascriptInterface
+    public boolean openVoiceModelDownloader() {
+        try {
+            Intent installIntent = new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA);
+            startNewTaskActivity(installIntent);
+            return true;
+        } catch (Exception e) {
+            try {
+                Intent ttsSettings = new Intent("com.android.settings.TTS_SETTINGS");
+                startNewTaskActivity(ttsSettings);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+    }
+
+    @JavascriptInterface
+    public void stopOfflineTts() {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                if (ttsEngine != null) {
+                    ttsEngine.stop();
+                }
+            } catch (Exception ignored) {
+            }
+        });
     }
 }
 `;
@@ -2146,6 +2505,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -2160,11 +2520,13 @@ import java.util.List;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_MEDIA_PERMISSIONS = 2101;
+    private static final int REQ_AUDIO_PERMISSION = 2102;
     private boolean storagePromptShown = false;
     private boolean awaitingMediaPermission = false;
     private boolean overlaySkipped = false;
     private boolean usageSkipped = false;
     private AlertDialog activePermissionDialog = null;
+    private PermissionRequest pendingWebAudioRequest = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -2190,10 +2552,27 @@ public class MainActivity extends BridgeActivity {
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(mainWebView, true);
 
-        mainWebView.addJavascriptInterface(new ChromaTypeJsBridge(this), "AndroidNativeBridge");
+        mainWebView.addJavascriptInterface(new ChromaTypeJsBridge(this, mainWebView), "AndroidNativeBridge");
         GalleryDownloadHelper.attachWebViewDownloadListener(this, mainWebView);
 
         mainWebView.setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    if (request == null) return;
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(request.getResources());
+                    } else {
+                        pendingWebAudioRequest = request;
+                        ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[] { Manifest.permission.RECORD_AUDIO },
+                            REQ_AUDIO_PERMISSION
+                        );
+                    }
+                });
+            }
             @Override
             public boolean onCreateWindow(
                 WebView view,
@@ -2411,6 +2790,17 @@ public class MainActivity extends BridgeActivity {
         if (requestCode == REQ_MEDIA_PERMISSIONS) {
             awaitingMediaPermission = false;
             ensurePermissionsBeforeOpening();
+        } else if (requestCode == REQ_AUDIO_PERMISSION) {
+            if (pendingWebAudioRequest != null) {
+                PermissionRequest req = pendingWebAudioRequest;
+                pendingWebAudioRequest = null;
+                boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+                if (granted) {
+                    req.grant(req.getResources());
+                } else {
+                    req.deny();
+                }
+            }
         }
     }
 }

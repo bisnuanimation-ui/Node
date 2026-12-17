@@ -263,6 +263,8 @@ export function AdminPanelView({
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [bulkBundleCode, setBulkBundleCode] = useState<string>('');
+  const [batchProgress, setBatchProgress] = useState<{ total: number; done: number } | null>(null);
 
   // Materials & Videos upload state
   const [materialTitle, setMaterialTitle] = useState<string>('');
@@ -515,27 +517,273 @@ export function AdminPanelView({
     }
   };
 
-  const handleUploadEffectFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const splitMultiTemplateBundle = (
+    rawCode: string,
+    baseName = 'Motion Effect',
+  ): Array<{ title: string; htmlCode: string; cssCode: string; jsCode: string }> => {
+    const trimmed = rawCode.trim();
+    if (!trimmed) return [];
+
+    // 1) Explicit separator markers like === OR ---EFFECT--- OR <!-- EFFECT: Name -->
+    const markerChunks = trimmed
+      .split(/\n(?:\s*(?:={3,}|-{4,}\s*EFFECT[^\n]*|<!--\s*EFFECT\b[^>]*-->)\s*)\n/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    let chunks = markerChunks;
+    if (chunks.length <= 1) {
+      // 2) Multiple concatenated <!DOCTYPE html> or <html> documents
+      const docSplit = trimmed
+        .split(/(?=<!doctype\s+html\b)/i)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 15);
+      if (docSplit.length > 1) {
+        chunks = docSplit;
+      } else {
+        const htmlTagSplit = trimmed
+          .split(/(?=<html\b)/i)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 15);
+        if (htmlTagSplit.length > 1) {
+          chunks = htmlTagSplit;
+        }
+      }
+    }
+
+    return chunks.map((chunk, idx) => {
+      const parsed = parseUploadedHtmlFile(
+        chunk,
+        chunks.length > 1 ? `${baseName} ${idx + 1}` : baseName,
+      );
+      const fallbackTitle = resolveAutoTitle(
+        parsed.htmlCode || chunk,
+        chunks.length > 1 ? `${baseName} ${idx + 1}` : baseName,
+      );
+      return {
+        title: (parsed.title && parsed.title !== 'Motion Effect' ? parsed.title : fallbackTitle).slice(
+          0,
+          80,
+        ),
+        htmlCode:
+          parsed.htmlCode.trim() ||
+          '<div class="fx-wrap"><h1 id="fx-main-text">স্বপ্ন দেখো বড়</h1></div>',
+        cssCode: parsed.cssCode,
+        jsCode: parsed.jsCode,
+      };
+    });
+  };
+
+  const saveTemplatesBatch = async (
+    entries: Array<{ title: string; htmlCode: string; cssCode: string; jsCode: string }>,
+  ) => {
+    if (entries.length === 0) return;
+
+    setSaving(true);
+    setSaveError(null);
+    setSaveMessage(null);
+    setBatchProgress({ total: entries.length, done: 0 });
+
+    const createdLocalRecords: AdminMotionTemplateRecord[] = [];
+    const nowBase = Date.now();
+    let completed = 0;
+
+    // Upload concurrently in chunks of 4 for maximum speed
+    const CHUNK_SIZE = 4;
+    let cloudSavedCount = 0;
+
+    for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
+      const slice = entries.slice(i, i + CHUNK_SIZE);
+      await Promise.all(
+        slice.map(async (entry, offsetIdx) => {
+          const itemIndex = i + offsetIdx;
+          const cleanTitle = entry.title.trim().slice(0, 80) || `Motion Effect ${itemIndex + 1}`;
+          let savedId = `local_${nowBase}_${itemIndex}`;
+          let source: 'cloud' | 'local' = 'local';
+
+          if (user) {
+            try {
+              savedId = await onSaveToCloud({
+                title: cleanTitle,
+                category,
+                aspectRatio,
+                htmlCode: entry.htmlCode,
+                cssCode: entry.cssCode,
+                jsCode: entry.jsCode,
+                isPublic: true,
+              });
+              source = 'cloud';
+              cloudSavedCount += 1;
+            } catch {
+              // keep local fallback
+            }
+          }
+
+          createdLocalRecords.push({
+            id: savedId,
+            title: cleanTitle,
+            category,
+            aspectRatio,
+            htmlCode: entry.htmlCode,
+            cssCode: entry.cssCode,
+            jsCode: entry.jsCode,
+            isPublic: true,
+            authorId: user?.uid || 'local-admin',
+            source,
+            updatedAt: nowBase + itemIndex,
+          });
+
+          completed += 1;
+          setBatchProgress({ total: entries.length, done: completed });
+        }),
+      );
+    }
+
+    const existingIds = new Set(createdLocalRecords.map((r) => r.id));
+    const nextLocal = [
+      ...createdLocalRecords.filter((r) => r.source === 'local'),
+      ...localTemplates.filter((t) => !existingIds.has(t.id)),
+    ];
+    setLocalTemplates(nextLocal);
     try {
-      const raw = await file.text();
-      const parsed = parseUploadedHtmlFile(raw, file.name);
+      localStorage.setItem(LOCAL_DRAFTS_KEY, JSON.stringify(nextLocal));
+    } catch {
+      // ignore
+    }
+
+    const last = entries[entries.length - 1];
+    if (last) {
+      setTitle(last.title);
+      setHtmlCode(last.htmlCode);
+      setCssCode(last.cssCode);
+      setJsCode(last.jsCode);
+      setReplaySeed((s) => s + 1);
+    }
+
+    setBatchProgress(null);
+    setSaving(false);
+    setSaveMessage(
+      lang === 'bn'
+        ? `${entries.length}টি টেমপ্লেট একসাথে দ্রুত সেভ ও লাইভ হয়েছে!${
+            cloudSavedCount > 0 ? ` (${cloudSavedCount}টি ক্লাউডে)` : ''
+          }`
+        : `${entries.length} templates saved and published at once!`,
+    );
+  };
+
+  const handleUploadEffectFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
+    if (fileList.length === 0) return;
+
+    try {
+      const htmlFiles = fileList.filter((f) => /\.(html|htm)$/i.test(f.name));
+      const cssFiles = fileList.filter((f) => /\.css$/i.test(f.name));
+      const jsFiles = fileList.filter((f) => /\.js$/i.test(f.name));
+
+      // Case A: Multiple HTML template files selected -> instant batch upload & live publish!
+      if (htmlFiles.length >= 2) {
+        const parsedBatch = await Promise.all(
+          htmlFiles.map(async (f) => {
+            const raw = await f.text();
+            const parsed = parseUploadedHtmlFile(raw, f.name);
+            return {
+              title: parsed.title || resolveAutoTitle(parsed.htmlCode, f.name),
+              htmlCode:
+                parsed.htmlCode.trim() ||
+                '<div class="fx-wrap"><h1 id="fx-main-text">স্বপ্ন দেখো বড়</h1></div>',
+              cssCode: parsed.cssCode,
+              jsCode: parsed.jsCode,
+            };
+          }),
+        );
+        setUploadedFilename(`${htmlFiles.length}টি ফাইল`);
+        e.target.value = '';
+        await saveTemplatesBatch(parsedBatch);
+        return;
+      }
+
+      // Case B: Combined bundle (e.g., index.html + style.css + script.js) OR single file
+      let combinedHtml = '';
+      let combinedCss = '';
+      let combinedJs = '';
+      let primaryName = fileList[0].name;
+      let autoTitle = '';
+
+      for (const f of htmlFiles) {
+        const raw = await f.text();
+        const parsed = parseUploadedHtmlFile(raw, f.name);
+        combinedHtml = parsed.htmlCode;
+        combinedCss += (combinedCss ? '\n' : '') + parsed.cssCode;
+        combinedJs += (combinedJs ? '\n' : '') + parsed.jsCode;
+        autoTitle = parsed.title;
+        primaryName = f.name;
+      }
+      for (const f of cssFiles) {
+        combinedCss += (combinedCss ? '\n' : '') + (await f.text());
+      }
+      for (const f of jsFiles) {
+        combinedJs += (combinedJs ? '\n' : '') + (await f.text());
+      }
+
+      if (!combinedHtml.trim() && (combinedCss.trim() || combinedJs.trim())) {
+        combinedHtml = '<div class="fx-wrap"><h1 id="fx-main-text">স্বপ্ন দেখো বড়</h1></div>';
+      }
+
+      const resolvedName = autoTitle || resolveAutoTitle(combinedHtml, primaryName);
       setEditingId(undefined);
-      setUploadedFilename(file.name);
-      setTitle(parsed.title);
-      setHtmlCode(parsed.htmlCode);
-      setCssCode(parsed.cssCode);
-      setJsCode(parsed.jsCode);
+      setUploadedFilename(fileList.length > 1 ? fileList.map((f) => f.name).join(' + ') : primaryName);
+      setTitle(resolvedName);
+      setHtmlCode(combinedHtml);
+      setCssCode(combinedCss);
+      setJsCode(combinedJs);
       setAnalysisResult(null);
       setAiError(null);
-      lastAnalyzedSigRef.current = '';
+      lastAnalyzedSigRef.current = `${combinedHtml}::${combinedCss}::${combinedJs}`;
       setReplaySeed((s) => s + 1);
       e.target.value = '';
 
-      await runAiAnalysis(parsed.htmlCode, parsed.cssCode, parsed.jsCode, videoGoal);
+      // If multiple files (e.g. html + css + js) were chosen together, save right away for speed!
+      if (fileList.length > 1) {
+        await saveTemplatesBatch([
+          {
+            title: resolvedName,
+            htmlCode: combinedHtml,
+            cssCode: combinedCss,
+            jsCode: combinedJs,
+          },
+        ]);
+      }
     } catch {
-      setAiError(lang === 'bn' ? 'ফাইলটি পড়া যায়নি।' : 'Could not read uploaded file.');
+      setAiError(lang === 'bn' ? 'ফাইলগুলো পড়া যায়নি।' : 'Could not read uploaded files.');
+    }
+  };
+
+  const handleBulkPasteAndSave = async (saveImmediately: boolean) => {
+    const raw = bulkBundleCode.trim();
+    if (!raw) {
+      setSaveError(
+        lang === 'bn'
+          ? 'সব কোড একসাথে পেস্ট করুন (HTML + CSS + JS বা একাধিক টেমপ্লেট)।'
+          : 'Paste your combined HTML/CSS/JS or multiple effects first.',
+      );
+      return;
+    }
+
+    const entries = splitMultiTemplateBundle(raw, title.trim() || 'Motion Effect');
+    if (entries.length === 0) return;
+
+    if (!saveImmediately || entries.length === 1) {
+      const first = entries[0];
+      setEditingId(undefined);
+      setTitle(first.title);
+      setHtmlCode(first.htmlCode);
+      setCssCode(first.cssCode);
+      setJsCode(first.jsCode);
+      setReplaySeed((s) => s + 1);
+    }
+
+    if (saveImmediately) {
+      await saveTemplatesBatch(entries);
+      setBulkBundleCode('');
     }
   };
 
@@ -674,20 +922,12 @@ export function AdminPanelView({
     setSaveError(null);
     setSaveMessage(null);
 
-    let effectiveCode = {
+    const effectiveCode = {
       title: resolvedTitle.slice(0, 80),
       htmlCode: resolvedHtml,
       cssCode: resolvedCss,
       jsCode: resolvedJs,
     };
-
-    const currentSig = `${resolvedHtml}::${resolvedCss}::${resolvedJs}`;
-    if (currentSig !== lastAnalyzedSigRef.current) {
-      const adapted = await runAiAnalysis(resolvedHtml, resolvedCss, resolvedJs, videoGoal);
-      if (adapted) {
-        effectiveCode = adapted;
-      }
-    }
 
     const cleanTitle = effectiveCode.title.trim().slice(0, 80) || 'Untitled Motion';
     const localId = editingId ?? `local_${Date.now()}`;
@@ -978,31 +1218,43 @@ export function AdminPanelView({
                 <div className="flex items-center gap-2 text-sm font-semibold text-white">
                   <FileUp className="h-4 w-4 text-[#FF5733]" />
                   <span>
-                    {lang === 'bn' ? 'HTML টেমপ্লেট ফাইল আপলোড' : 'Upload HTML Effect File'}
+                    {lang === 'bn'
+                      ? 'দ্রুত একাধিক ফাইল একসাথে আপলোড'
+                      : 'Fast Batch Upload (.html / .css / .js)'}
                   </span>
                 </div>
                 <p className="text-xs text-[#8B949E]">
-                  {uploadedFilename
-                    ? `${lang === 'bn' ? 'লোড হয়েছে:' : 'Loaded:'} ${uploadedFilename}`
-                    : lang === 'bn'
-                      ? '.html ফাইল দিন বা নিচের বক্সে সরাসরি কোড লিখুন।'
-                      : 'Upload an .html file or paste code directly in the boxes below.'}
+                  {batchProgress
+                    ? lang === 'bn'
+                      ? `একসাথে আপলোড হচ্ছে: ${batchProgress.done} / ${batchProgress.total}টি...`
+                      : `Uploading batch: ${batchProgress.done} / ${batchProgress.total}...`
+                    : uploadedFilename
+                      ? `${lang === 'bn' ? 'লোড হয়েছে:' : 'Loaded:'} ${uploadedFilename}`
+                      : lang === 'bn'
+                        ? 'একসাথে একাধিক .html ফাইল বা .html + .css + .js সিলেক্ট করলে মুহূর্তেই সেভ হয়ে যাবে।'
+                        : 'Select multiple .html files or .html + .css + .js at once for instant publishing.'}
                 </p>
               </div>
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 accept=".html,.htm,.css,.js"
                 onChange={handleUploadEffectFile}
                 className="hidden"
               />
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg bg-[#252C38] px-4 py-2 text-xs font-semibold text-white hover:bg-[#313A4A]"
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#252C38] px-4 py-2 text-xs font-semibold text-white hover:bg-[#313A4A] disabled:opacity-60"
               >
                 <FileUp className="h-4 w-4 text-[#FF5733]" />
-                <span>{lang === 'bn' ? '.html ফাইল বেছে নিন' : 'Choose .html File'}</span>
+                <span>
+                  {lang === 'bn'
+                    ? 'একসাথে ফাইল বেছে নিন (Multiple)'
+                    : 'Choose Multiple Files'}
+                </span>
               </button>
             </div>
 
@@ -1060,6 +1312,67 @@ export function AdminPanelView({
               <p className="text-xs text-[#E6EDF3] leading-relaxed">{analysisResult.summary}</p>
             </div>
           )}
+
+          {/* Fast One-Box All-Code Paste & Instant Publish */}
+          <div className="rounded-xl border border-[#FF5733]/30 bg-[#141820] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-sm font-bold text-white">
+                  <Code2 className="h-4 w-4 text-[#FF5733]" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'সব কোড একসাথে দিন (এক ক্লিকে দ্রুত সেভ)'
+                      : 'All-in-One Fast Code Paste'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#8B949E]">
+                  {lang === 'bn'
+                    ? 'একটি সম্পূর্ণ HTML+CSS+JS কোড অথবা একাধিক <!DOCTYPE html> টেমপ্লেট একসাথে এই বক্সে পেস্ট করে সাথে সাথে সেভ করুন।'
+                    : 'Paste a full HTML+CSS+JS file or multiple <!DOCTYPE html> templates together to publish instantly.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={saving || !bulkBundleCode.trim()}
+                  onClick={() => void handleBulkPasteAndSave(false)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/10 bg-[#0D1015] px-3 text-xs font-medium text-[#E6EDF3] hover:border-white/25 disabled:opacity-50"
+                >
+                  <span>{lang === 'bn' ? 'বক্সে ভাগ করুন' : 'Split to Editor'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || !bulkBundleCode.trim()}
+                  onClick={() => void handleBulkPasteAndSave(true)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#FF5733] px-4 text-xs font-bold text-white hover:bg-[#E84926] disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>
+                    {saving
+                      ? lang === 'bn'
+                        ? 'সেভ হচ্ছে...'
+                        : 'Saving...'
+                      : lang === 'bn'
+                        ? 'একসাথে দ্রুত সেভ'
+                        : 'Quick Save All'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              rows={3}
+              spellCheck={false}
+              value={bulkBundleCode}
+              onChange={(e) => setBulkBundleCode(e.target.value)}
+              placeholder={
+                lang === 'bn'
+                  ? 'এখানে পুরো <!DOCTYPE html>...</html> কোড অথবা একাধিক কোড একসাথে পেস্ট করুন...'
+                  : 'Paste full HTML+CSS+JS code or multiple templates here...'
+              }
+              className="w-full resize-y rounded-lg border border-[#28303D] bg-[#0B0E13] p-3 font-mono-tabular text-xs text-[#E6EDF3] placeholder-[#6E7681] focus:border-[#FF5733] focus:outline-none"
+            />
+          </div>
 
           {/* Code Boxes & Live Preview */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

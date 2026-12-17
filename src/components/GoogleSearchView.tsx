@@ -9,16 +9,21 @@ import {
   Globe,
   Loader2,
   Music,
+  Pause,
+  Play,
   RefreshCw,
   Search,
   Share2,
   Smartphone,
+  Volume2,
   X,
 } from 'lucide-react';
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StudioLang } from '../types/studio';
 import { apiFetchJson, apiUrl } from '../utils/apiUrl';
-import { getAndroidNativeBridge } from '../utils/galleryStore';
+import { mapBengaliSfxQuery } from '../utils/bengaliSearchMap';
+import { getAndroidNativeBridge, triggerFileDownload } from '../utils/galleryStore';
+import { composeOfflineFoleyRecipe, renderSfxRecipeToWav } from '../utils/sfxSynth';
 
 interface SearchResultItem {
   title: string;
@@ -40,17 +45,18 @@ interface GoogleSearchViewProps {
 }
 
 const QUICK_QUERIES_BN = [
-  'ভাইরাল রিলস বাংলা হুক লাইন',
-  'CapCut ট্রেন্ডিং টেক্সট আইডিয়া',
-  'https://pexels.com',
-  'https://pixabay.com',
+  'বৃষ্টি ও বজ্রপাত',
+  'ক্যামেরা শাটার ক্লিক',
+  'সিনেম্যাটিক হুশ',
+  'বাবল পপ সাউন্ড',
+  'https://pixabay.com/sound-effects',
 ];
 
 const QUICK_QUERIES_EN = [
-  'Viral Reels hook lines',
-  'CapCut trending text ideas',
-  'https://pexels.com',
-  'https://pixabay.com',
+  'rain thunder sound effect',
+  'camera shutter click',
+  'cinematic whoosh hit',
+  'https://pixabay.com/sound-effects',
 ];
 
 function normalizeAsUrlIfDomain(input: string): string | null {
@@ -102,6 +108,37 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
   const [extractLoading, setExtractLoading] = useState(false);
   const [extractedMedia, setExtractedMedia] = useState<ExtractedMediaItem[]>([]);
   const [downloadToast, setDownloadToast] = useState<string | null>(null);
+  const [activeQueryUsed, setActiveQueryUsed] = useState<string>('');
+  const [forceRawQuery, setForceRawQuery] = useState(false);
+
+  // Instant Offline Sound Preview state in Search
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewItem, setPreviewItem] = useState<{
+    title: string;
+    url: string;
+    blob: Blob;
+    durationSec: number;
+    filename: string;
+  } | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const searchMapping = useMemo(() => mapBengaliSfxQuery(query), [query]);
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+      }
+      if (previewItem?.url) {
+        try {
+          URL.revokeObjectURL(previewItem.url);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [previewItem]);
 
   const showActionToast = useCallback((msg: string) => {
     setDownloadToast(msg);
@@ -261,7 +298,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
   }, [browserUrl, isNative, nativeBridge]);
 
   const runSearch = useCallback(
-    async (searchText: string, isAuto = false) => {
+    async (searchText: string, isAuto = false, useRawOverride?: boolean) => {
       const trimmed = searchText.trim();
       if (!trimmed) return;
 
@@ -273,6 +310,11 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
         return;
       }
 
+      const mapped = mapBengaliSfxQuery(trimmed);
+      const shouldTranslate = !(useRawOverride ?? forceRawQuery) && mapped.isSoundIntent;
+      const effectiveQuery = shouldTranslate ? mapped.englishQuery : trimmed;
+      setActiveQueryUsed(effectiveQuery);
+
       const seq = ++latestSearchSeqRef.current;
       if (!isAuto) {
         setBrowserUrl(null);
@@ -283,7 +325,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
       try {
         const res = await apiFetchJson('/api/google-search', {
           method: 'POST',
-          body: { query: trimmed, language: lang },
+          body: { query: effectiveQuery, language: shouldTranslate ? 'en' : lang },
         });
 
         const rawText = res.text;
@@ -326,7 +368,7 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
         }
       }
     },
-    [lang],
+    [lang, forceRawQuery],
   );
 
   // Fast automatic search-as-you-type when typing a word
@@ -342,6 +384,63 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     void runSearch(query, false);
+  };
+
+  const handlePlayInstantFoleyPreview = async () => {
+    if (!searchMapping.foleyPrompt) return;
+    if (previewPlaying && previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      setPreviewPlaying(false);
+      return;
+    }
+
+    setPreviewLoading(true);
+    try {
+      const recipe = composeOfflineFoleyRecipe(
+        searchMapping.foleyPrompt,
+        searchMapping.foleyDurationSec,
+        'cinematic',
+        lang,
+      );
+      const rendered = await renderSfxRecipeToWav(recipe);
+      if (previewItem?.url) {
+        try {
+          URL.revokeObjectURL(previewItem.url);
+        } catch {
+          // ignore
+        }
+      }
+      const url = URL.createObjectURL(rendered.blob);
+      const slug =
+        rendered.cleanTitle
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, '-')
+          .replace(/^-|-$/g, '') || 'sound-preview';
+      const nextPreview = {
+        title: searchMapping.foleyLabelBn || rendered.cleanTitle,
+        url,
+        blob: rendered.blob,
+        durationSec: rendered.durationSec,
+        filename: `chromatype-${slug}.wav`,
+      };
+      setPreviewItem(nextPreview);
+
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+      }
+      const audio = new Audio(url);
+      previewAudioRef.current = audio;
+      setPreviewPlaying(true);
+      audio.onended = () => setPreviewPlaying(false);
+      audio.onerror = () => setPreviewPlaying(false);
+      void audio.play().catch(() => setPreviewPlaying(false));
+    } catch {
+      showActionToast(
+        lang === 'bn' ? 'প্রিভিউ প্লে করা যায়নি' : 'Could not play preview',
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   const handleCopySummary = async () => {
@@ -636,8 +735,9 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
                 key={item}
                 type="button"
                 onClick={() => {
+                  setForceRawQuery(false);
                   setQuery(item);
-                  void runSearch(item);
+                  void runSearch(item, false, false);
                 }}
                 className="min-h-[34px] rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-xs text-[#C9D1D9] hover:border-white/25 hover:text-white transition-colors"
               >
@@ -645,6 +745,112 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
               </button>
             ))}
           </div>
+
+          {/* Smart Bengali -> English SFX Search & Instant Zero-Cost Audio Preview Card */}
+          {(searchMapping.hasMapping || (searchMapping.isSoundIntent && query.trim().length >= 2)) && (
+            <div className="rounded-2xl border border-[#C8F904]/30 bg-[#0A0E12] p-3.5 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full bg-[#C8F904]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#C8F904]">
+                      {lang === 'bn' ? 'স্মার্ট বাংলা সাউন্ড ট্রান্সলেটর' : 'Smart Bengali SFX Search'}
+                    </span>
+                    {searchMapping.matchedTerms.map((term) => (
+                      <span
+                        key={term.bn}
+                        className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-[#E6EDF3]"
+                      >
+                        {term.bn} → {term.en.replace(' sound effect', '')}
+                      </span>
+                    ))}
+                  </div>
+                  {activeQueryUsed && (
+                    <p className="text-[11px] text-[#9DA7B3]">
+                      {lang === 'bn' ? 'খোঁজা হচ্ছে:' : 'Searching:'}{' '}
+                      <span className="text-white font-medium">{activeQueryUsed}</span>
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextRaw = !forceRawQuery;
+                    setForceRawQuery(nextRaw);
+                    void runSearch(query, false, nextRaw);
+                  }}
+                  className="min-h-[30px] rounded-xl border border-white/10 bg-white/[0.04] px-2.5 text-[11px] text-[#C9D1D9] hover:text-white"
+                >
+                  {forceRawQuery
+                    ? lang === 'bn'
+                      ? 'English SFX সার্চ চালু করুন'
+                      : 'Use English SFX Search'
+                    : lang === 'bn'
+                      ? 'শুধু বাংলায় খুঁজুন'
+                      : 'Search Exact Text'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {searchMapping.foleyPrompt && (
+                  <button
+                    type="button"
+                    disabled={previewLoading}
+                    onClick={() => void handlePlayInstantFoleyPreview()}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#C8F904] px-3.5 text-xs font-bold text-[#070908] hover:bg-[#d6ff2e] disabled:opacity-60"
+                  >
+                    {previewLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : previewPlaying ? (
+                      <Pause className="h-3.5 w-3.5" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {previewPlaying
+                        ? lang === 'bn'
+                          ? 'প্রিভিউ থামান'
+                          : 'Pause Preview'
+                        : lang === 'bn'
+                          ? `শুনুন (Instant Preview): ${searchMapping.foleyLabelBn}`
+                          : `Play Instant Preview`}
+                    </span>
+                  </button>
+                )}
+
+                {previewItem && (
+                  <button
+                    type="button"
+                    onClick={() => void triggerFileDownload(previewItem.blob, previewItem.filename)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#FF5733] px-3.5 text-xs font-semibold text-white hover:bg-[#E84926]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>
+                      {lang === 'bn'
+                        ? `সেভ করুন (${previewItem.durationSec}s .wav)`
+                        : `Download (${previewItem.durationSec}s .wav)`}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    openUrlInApp(
+                      `https://pixabay.com/sound-effects/search/${encodeURIComponent(
+                        searchMapping.englishQuery.replace(/\s+free\s+mp3\s+wav$/i, ''),
+                      )}/`,
+                      false,
+                    )
+                  }
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.04] px-3 text-xs font-medium text-white hover:border-[#FF5733]/60"
+                >
+                  <Music className="h-3.5 w-3.5 text-[#FF5733]" />
+                  <span>{lang === 'bn' ? 'Pixabay ফ্রি সাউন্ড' : 'Pixabay Free SFX'}</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {error && (
             <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-100">
@@ -679,28 +885,61 @@ export function GoogleSearchView({ lang, compact = false }: GoogleSearchViewProp
 
           {results.length > 0 && (
             <div className="grid grid-cols-1 gap-2.5">
-              {results.map((item) => (
-                <button
-                  key={item.url}
-                  type="button"
-                  onClick={() => openUrlInApp(item.url, false)}
-                  className="glass-card group flex w-full items-start justify-between gap-3 rounded-2xl p-3.5 text-left transition-colors hover:border-[#FF5733]/60"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-1.5 text-[11px] text-[#8B949E]">
-                      <Globe className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{item.domain || item.url}</span>
-                    </div>
-                    <div className="text-sm font-semibold text-white group-hover:text-[#FF5733] transition-colors line-clamp-2">
-                      {item.title}
-                    </div>
-                    {item.snippet && (
-                      <p className="text-xs text-[#9DA7B3] line-clamp-2">{item.snippet}</p>
+              {results.map((item) => {
+                const isDirectAudio = /\.(mp3|wav|ogg|m4a|aac)(\?|$)/i.test(item.url);
+                const proxiedInlineAudio = isDirectAudio
+                  ? apiUrl(`/api/proxy-media?inline=1&url=${encodeURIComponent(item.url)}`)
+                  : null;
+                return (
+                  <div
+                    key={item.url}
+                    className="glass-card group rounded-2xl p-3.5 space-y-2.5 transition-colors hover:border-[#FF5733]/60"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openUrlInApp(item.url, false)}
+                      className="flex w-full items-start justify-between gap-3 text-left"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 text-[11px] text-[#8B949E]">
+                          {isDirectAudio ? (
+                            <Play className="h-3 w-3 shrink-0 text-[#C8F904]" />
+                          ) : (
+                            <Globe className="h-3 w-3 shrink-0" />
+                          )}
+                          <span className="truncate">{item.domain || item.url}</span>
+                        </div>
+                        <div className="text-sm font-semibold text-white group-hover:text-[#FF5733] transition-colors line-clamp-2">
+                          {item.title}
+                        </div>
+                        {item.snippet && (
+                          <p className="text-xs text-[#9DA7B3] line-clamp-2">{item.snippet}</p>
+                        )}
+                      </div>
+                      <ArrowUpRight className="h-4 w-4 shrink-0 text-[#8B949E] group-hover:text-[#FF5733]" />
+                    </button>
+
+                    {proxiedInlineAudio && (
+                      <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2">
+                        <audio
+                          src={proxiedInlineAudio}
+                          controls
+                          preload="none"
+                          className="h-8 flex-1 min-w-[180px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void triggerMediaDownload(item.url, undefined, 'audio')}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#FF5733] px-3 text-xs font-semibold text-white hover:bg-[#E84926]"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>{lang === 'bn' ? 'ডাউনলোড' : 'Download'}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
-                  <ArrowUpRight className="h-4 w-4 shrink-0 text-[#8B949E] group-hover:text-[#FF5733]" />
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </>

@@ -24,6 +24,40 @@ export interface AndroidNativeBridgeApi {
   saveBase64File?: (base64Data: string, filename: string, mimeType: string) => boolean;
   downloadUrlToGallery?: (fileUrl: string, filename: string, mimeType: string) => boolean;
   shareMediaUrl?: (fileUrl: string, filename: string, mimeType: string) => void;
+  speakOfflineTts?: (
+    text: string,
+    langTag: string,
+    pitch: number,
+    rate: number,
+    volume: number,
+  ) => boolean;
+  speakOfflineTtsWithVoice?: (
+    text: string,
+    voiceName: string,
+    langTag: string,
+    pitch: number,
+    rate: number,
+    volume: number,
+  ) => boolean;
+  synthesizeOfflineTtsToWav?: (
+    text: string,
+    langTag: string,
+    pitch: number,
+    rate: number,
+    requestId: string,
+  ) => boolean;
+  synthesizeOfflineTtsWithVoiceToWav?: (
+    text: string,
+    voiceName: string,
+    langTag: string,
+    pitch: number,
+    rate: number,
+    requestId: string,
+  ) => boolean;
+  listOfflineVoiceModelsJson?: () => string;
+  openVoiceModelDownloader?: () => boolean;
+  getBestVoiceModelInfo?: (langTag: string) => string;
+  stopOfflineTts?: () => void;
 }
 
 export function getAndroidNativeBridge(): AndroidNativeBridgeApi | undefined {
@@ -86,6 +120,10 @@ export function getVideoMimeType(filename: string, fallbackType?: string): strin
   if (lower.endsWith('.mp4')) return 'video/mp4';
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.m4a')) return 'audio/mp4';
   return fallbackType || 'video/mp4';
 }
 
