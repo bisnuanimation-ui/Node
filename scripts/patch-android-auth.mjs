@@ -612,6 +612,7 @@ import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -1365,6 +1366,11 @@ public class ChromaTypeJsBridge {
                 if (fallbackBn == TextToSpeech.LANG_MISSING_DATA || fallbackBn == TextToSpeech.LANG_NOT_SUPPORTED) {
                     ttsEngine.setLanguage(Locale.US);
                 }
+            } else if (safeLang.startsWith("hi")) {
+                int fallbackHi = ttsEngine.setLanguage(Locale.forLanguageTag("hi-IN"));
+                if (fallbackHi == TextToSpeech.LANG_MISSING_DATA || fallbackHi == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    ttsEngine.setLanguage(Locale.US);
+                }
             } else {
                 ttsEngine.setLanguage(Locale.US);
             }
@@ -1557,6 +1563,159 @@ public class ChromaTypeJsBridge {
             } catch (Exception ignored) {
                 return false;
             }
+        }
+    }
+
+    private HttpURLConnection openModelConnection(String urlStr) throws Exception {
+        String current = urlStr;
+        for (int i = 0; i < 6; i++) {
+            URL url = new URL(current);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(60000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "ChromaTypeStudio-Android/1.0");
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                || code == HttpURLConnection.HTTP_MOVED_PERM
+                || code == 307
+                || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) break;
+                current = new URL(url, loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        return null;
+    }
+
+    private long downloadSingleFileWithProgress(
+        String fileUrl,
+        File destFile,
+        String modelId,
+        boolean emitProgress
+    ) throws Exception {
+        HttpURLConnection conn = null;
+        File partFile = new File(destFile.getParentFile(), destFile.getName() + ".part");
+        try {
+            conn = openModelConnection(fileUrl);
+            if (conn == null || conn.getResponseCode() >= 400) {
+                throw new Exception("HTTP " + (conn != null ? conn.getResponseCode() : 0));
+            }
+            long totalBytes = conn.getContentLengthLong();
+            long written = 0;
+            long lastEmit = 0;
+            byte[] buf = new byte[32768];
+            try (InputStream in = conn.getInputStream();
+                 FileOutputStream fos = new FileOutputStream(partFile)) {
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    fos.write(buf, 0, read);
+                    written += read;
+                    if (emitProgress && (written - lastEmit > 262144 || (totalBytes > 0 && written == totalBytes))) {
+                        lastEmit = written;
+                        int pct = totalBytes > 0 ? (int) Math.min(99, (written * 100L) / totalBytes) : 50;
+                        dispatchJsCallback(
+                            "window.__onChromaModelDownloadProgress && window.__onChromaModelDownloadProgress("
+                                + JSONObject.quote(modelId) + "," + pct + "," + written + "," + totalBytes + ");"
+                        );
+                    }
+                }
+                fos.flush();
+            }
+            if (destFile.exists()) destFile.delete();
+            if (!partFile.renameTo(destFile)) {
+                throw new Exception("Rename failed");
+            }
+            return written;
+        } finally {
+            if (partFile.exists()) {
+                try { partFile.delete(); } catch (Exception ignored) {}
+            }
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    @JavascriptInterface
+    public boolean downloadPiperModelFiles(
+        String modelId,
+        String onnxUrl,
+        String configUrl,
+        String onnxFilename,
+        String configFilename
+    ) {
+        if (onnxUrl == null || onnxFilename == null || onnxFilename.trim().isEmpty()) {
+            return false;
+        }
+        final String safeOnnx = onnxFilename.replaceAll("[^a-zA-Z0-9._-]", "_");
+        final String safeCfg = (configFilename == null || configFilename.trim().isEmpty())
+            ? (safeOnnx + ".json")
+            : configFilename.replaceAll("[^a-zA-Z0-9._-]", "_");
+        new Thread(() -> {
+            try {
+                File dir = new File(context.getFilesDir(), "piper_models");
+                if (!dir.exists()) dir.mkdirs();
+                if (configUrl != null && !configUrl.trim().isEmpty()) {
+                    downloadSingleFileWithProgress(configUrl.trim(), new File(dir, safeCfg), modelId, false);
+                }
+                long onnxBytes = downloadSingleFileWithProgress(onnxUrl.trim(), new File(dir, safeOnnx), modelId, true);
+                dispatchJsCallback(
+                    "window.__onChromaModelDownloadDone && window.__onChromaModelDownloadDone("
+                        + JSONObject.quote(modelId) + ","
+                        + JSONObject.quote(safeOnnx) + ","
+                        + onnxBytes + ");"
+                );
+            } catch (Exception e) {
+                dispatchJsCallback(
+                    "window.__onChromaModelDownloadError && window.__onChromaModelDownloadError("
+                        + JSONObject.quote(modelId) + ","
+                        + JSONObject.quote(e.getMessage() != null ? e.getMessage() : "download_error") + ");"
+                );
+            }
+        }).start();
+        return true;
+    }
+
+    @JavascriptInterface
+    public String listLocalPiperModelsJson() {
+        try {
+            File dir = new File(context.getFilesDir(), "piper_models");
+            if (!dir.exists() || !dir.isDirectory()) return "[]";
+            File[] files = dir.listFiles();
+            if (files == null) return "[]";
+            JSONArray arr = new JSONArray();
+            for (File f : files) {
+                if (f.isFile() && f.getName().endsWith(".onnx")) {
+                    JSONObject obj = new JSONObject();
+                    obj.put("filename", f.getName());
+                    obj.put("sizeBytes", f.length());
+                    arr.put(obj);
+                }
+            }
+            return arr.toString();
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    @JavascriptInterface
+    public boolean deleteLocalPiperModel(String onnxFilename, String configFilename) {
+        try {
+            File dir = new File(context.getFilesDir(), "piper_models");
+            boolean ok = false;
+            if (onnxFilename != null && !onnxFilename.isEmpty()) {
+                File f = new File(dir, onnxFilename.replaceAll("[^a-zA-Z0-9._-]", "_"));
+                if (f.exists()) ok = f.delete();
+            }
+            if (configFilename != null && !configFilename.isEmpty()) {
+                File c = new File(dir, configFilename.replaceAll("[^a-zA-Z0-9._-]", "_"));
+                if (c.exists()) c.delete();
+            }
+            return ok;
+        } catch (Exception e) {
+            return false;
         }
     }
 

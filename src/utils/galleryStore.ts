@@ -56,6 +56,15 @@ export interface AndroidNativeBridgeApi {
   ) => boolean;
   listOfflineVoiceModelsJson?: () => string;
   openVoiceModelDownloader?: () => boolean;
+  downloadPiperModelFiles?: (
+    modelId: string,
+    onnxUrl: string,
+    configUrl: string,
+    onnxFilename: string,
+    configFilename: string,
+  ) => boolean;
+  listLocalPiperModelsJson?: () => string;
+  deleteLocalPiperModel?: (onnxFilename: string, configFilename: string) => boolean;
   getBestVoiceModelInfo?: (langTag: string) => string;
   stopOfflineTts?: () => void;
 }

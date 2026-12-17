@@ -5,6 +5,7 @@ import {
   Download,
   FileAudio,
   Film,
+  HardDrive,
   Loader2,
   LogOut,
   Mic,
@@ -20,6 +21,7 @@ import {
   Trash2,
   Upload,
   Volume2,
+  X,
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import {
@@ -45,7 +47,9 @@ import {
   AVAILABLE_VOICE_MODEL_PACKS,
   downloadVoiceModelPack,
   listDownloadedVoiceModels,
+  ModelDownloadProgress,
   removeDownloadedVoiceModel,
+  StoredVoiceModelRecord,
   VoiceModelCategory,
   VoiceModelPack,
 } from '../utils/voiceModelStore';
@@ -230,7 +234,7 @@ export function GalleryView({
       ? 'স্বাগতম ChromaType Studio-তে! কোনো API খরচ ছাড়াই অরিজিনাল ভয়েস ও সাউন্ড তৈরি করুন।'
       : 'Welcome to ChromaType Studio! Create crisp offline voices and sound effects at zero cost.',
   );
-  const [voiceLangTag, setVoiceLangTag] = useState<'bn-BD' | 'bn-IN' | 'en-US' | 'en-GB'>(
+  const [voiceLangTag, setVoiceLangTag] = useState<'bn-BD' | 'bn-IN' | 'en-US' | 'en-GB' | 'hi-IN'>(
     lang === 'bn' ? 'bn-BD' : 'en-US',
   );
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -245,10 +249,13 @@ export function GalleryView({
   // Downloadable Multi-Language Voice Models (Zero APK/Bundle Bloat)
   const [showModelManager, setShowModelManager] = useState(true);
   const [modelCategoryFilter, setModelCategoryFilter] = useState<'all' | VoiceModelCategory>('all');
-  const [downloadedModelIds, setDownloadedModelIds] = useState<Set<string>>(new Set());
+  const [downloadedModelsMap, setDownloadedModelsMap] = useState<
+    Record<string, StoredVoiceModelRecord>
+  >({});
   const [activeModelId, setActiveModelId] = useState<string | null>(null);
   const [downloadingModelId, setDownloadingModelId] = useState<string | null>(null);
-  const [downloadProgressPct, setDownloadProgressPct] = useState<number>(0);
+  const [downloadProgressInfo, setDownloadProgressInfo] = useState<ModelDownloadProgress | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
   const [androidVoices, setAndroidVoices] = useState<
     Array<{ name: string; lang: string; quality: number; offline: boolean }>
   >([]);
@@ -272,7 +279,11 @@ export function GalleryView({
 
   useEffect(() => {
     void listDownloadedVoiceModels().then((records) => {
-      setDownloadedModelIds(new Set(records.map((r) => r.id)));
+      const next: Record<string, StoredVoiceModelRecord> = {};
+      for (const rec of records) {
+        next[rec.id] = rec;
+      }
+      setDownloadedModelsMap(next);
     });
     refreshAndroidVoices();
     const timer = setTimeout(refreshAndroidVoices, 1200);
@@ -292,6 +303,7 @@ export function GalleryView({
       const vn = v.name.toLowerCase();
       let score = 0;
       if (vl.startsWith('bn')) score += 80;
+      else if (vl.startsWith('hi')) score += 60;
       else if (vl.startsWith('en')) score += 45;
       if (v.localService) score += 35;
       if (vn.includes('neural') || vn.includes('natural') || vn.includes('wavenet')) score += 32;
@@ -934,30 +946,122 @@ export function GalleryView({
     );
   };
 
-  const handleDownloadModelPack = async (model: VoiceModelPack) => {
-    setDownloadingModelId(model.id);
-    setDownloadProgressPct(10);
-    try {
-      await downloadVoiceModelPack(model, (pct) => setDownloadProgressPct(pct));
-      setDownloadedModelIds((prev) => new Set(prev).add(model.id));
-      handleUseVoiceModel(model);
-    } finally {
-      setDownloadingModelId(null);
-      setDownloadProgressPct(0);
+  const handleVoiceLanguageChange = (
+    nextTag: 'bn-BD' | 'bn-IN' | 'en-US' | 'en-GB' | 'hi-IN',
+  ) => {
+    setVoiceLangTag(nextTag);
+    const prefix = nextTag.slice(0, 2).toLowerCase();
+    const matchedPack =
+      AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.langTag === nextTag && downloadedModelsMap[m.id]) ||
+      AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.category === prefix && downloadedModelsMap[m.id]);
+
+    if (matchedPack) {
+      handleUseVoiceModel(matchedPack);
+      return;
+    }
+
+    setActiveModelId(null);
+    const matchedBrowserVoice =
+      availableVoices.find((v) => v.lang.toLowerCase() === nextTag.toLowerCase()) ||
+      availableVoices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+    if (matchedBrowserVoice) {
+      setSelectedVoiceUri(`${matchedBrowserVoice.voiceURI}::${matchedBrowserVoice.lang}`);
+    }
+
+    const matchedAndroidVoice =
+      androidVoices.find((v) => v.lang.toLowerCase() === nextTag.toLowerCase() && v.offline) ||
+      androidVoices.find((v) => v.lang.toLowerCase().startsWith(prefix) && v.offline) ||
+      androidVoices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+    setAndroidSelectedVoiceName(matchedAndroidVoice ? matchedAndroidVoice.name : '');
+
+    const fallbackSamplePack =
+      AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.langTag === nextTag) ||
+      AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.category === prefix);
+    const isDefaultOrSample =
+      !voiceText.trim() ||
+      voiceText.includes('ChromaType Studio') ||
+      AVAILABLE_VOICE_MODEL_PACKS.some(
+        (m) => m.sampleTextBn === voiceText.trim() || m.sampleTextEn === voiceText.trim(),
+      );
+    if (isDefaultOrSample && fallbackSamplePack) {
+      setVoiceText(
+        nextTag.startsWith('bn') ? fallbackSamplePack.sampleTextBn : fallbackSamplePack.sampleTextEn,
+      );
     }
   };
 
+  const handleDownloadModelPack = async (model: VoiceModelPack) => {
+    downloadAbortRef.current?.abort();
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+
+    setDownloadingModelId(model.id);
+    setDownloadProgressInfo({
+      pct: 2,
+      downloadedBytes: 0,
+      totalBytes: model.approxSizeMb * 1024 * 1024,
+      stage: 'config',
+    });
+    setVoiceStatusNote(null);
+
+    try {
+      const record = await downloadVoiceModelPack(
+        model,
+        (info) => setDownloadProgressInfo(info),
+        controller.signal,
+      );
+      setDownloadedModelsMap((prev) => ({ ...prev, [record.id]: record }));
+      handleUseVoiceModel(model);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setVoiceStatusNote(
+          lang === 'bn' ? 'মডেল ডাউনলোড বাতিল করা হয়েছে।' : 'Model download canceled.',
+        );
+      } else {
+        setVoiceStatusNote(
+          err instanceof Error
+            ? err.message
+            : lang === 'bn'
+              ? 'অফলাইন মডেল ডাউনলোড করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।'
+              : 'Failed to download offline model. Check your connection.',
+        );
+      }
+    } finally {
+      downloadAbortRef.current = null;
+      setDownloadingModelId(null);
+      setDownloadProgressInfo(null);
+    }
+  };
+
+  const handleCancelModelDownload = () => {
+    downloadAbortRef.current?.abort();
+  };
+
   const handleDeleteModelPack = async (model: VoiceModelPack) => {
-    await removeDownloadedVoiceModel(model.id);
-    setDownloadedModelIds((prev) => {
-      const next = new Set(prev);
-      next.delete(model.id);
+    await removeDownloadedVoiceModel(model);
+    setDownloadedModelsMap((prev) => {
+      const next = { ...prev };
+      delete next[model.id];
       return next;
     });
     if (activeModelId === model.id) {
       setActiveModelId(null);
     }
   };
+
+  const selectedLangPrefix = voiceLangTag.slice(0, 2).toLowerCase() as 'bn' | 'en' | 'hi';
+  const languageModelPacks = AVAILABLE_VOICE_MODEL_PACKS.filter(
+    (m) => m.category === selectedLangPrefix,
+  );
+  const downloadedLangPack =
+    languageModelPacks.find((m) => m.id === activeModelId && downloadedModelsMap[m.id]) ||
+    languageModelPacks.find((m) => Boolean(downloadedModelsMap[m.id]));
+  const downloadedLangRecord = downloadedLangPack
+    ? downloadedModelsMap[downloadedLangPack.id]
+    : undefined;
+  const recommendedLangPack =
+    languageModelPacks.find((m) => m.langTag === voiceLangTag) || languageModelPacks[0];
+  const downloadedModelsCount = Object.keys(downloadedModelsMap).length;
 
   return (
     <div className="mx-auto max-w-[1240px] space-y-6">
@@ -1401,8 +1505,8 @@ export function GalleryView({
             onChange={(e) => setVoiceText(e.target.value)}
             placeholder={
               lang === 'bn'
-                ? 'বাংলা বা ইংরেজিতে আপনার ভয়েস স্ক্রিপ্ট লিখুন...'
-                : 'Write your Bengali or English voice script...'
+                ? 'বাংলা, ইংরেজি বা হিন্দিতে আপনার ভয়েস স্ক্রিপ্ট লিখুন...'
+                : 'Write your Bengali, English, or Hindi voice script...'
             }
             className="w-full rounded-2xl border border-white/12 bg-[#0B0E14] px-3.5 py-2.5 text-sm text-white placeholder-[#6E7681] focus:border-[#C8F904] focus:outline-none"
           />
@@ -1414,7 +1518,9 @@ export function GalleryView({
                 <select
                   value={voiceLangTag}
                   onChange={(e) =>
-                    setVoiceLangTag(e.target.value as 'bn-BD' | 'bn-IN' | 'en-US' | 'en-GB')
+                    handleVoiceLanguageChange(
+                      e.target.value as 'bn-BD' | 'bn-IN' | 'en-US' | 'en-GB' | 'hi-IN',
+                    )
                   }
                   aria-label="Voice Language"
                   className="min-h-[38px] rounded-xl border border-white/12 bg-[#0B0E14] px-2 text-xs text-white focus:border-[#C8F904] focus:outline-none"
@@ -1423,6 +1529,7 @@ export function GalleryView({
                   <option value="bn-IN">বাংলা (IN)</option>
                   <option value="en-US">English (US)</option>
                   <option value="en-GB">English (UK)</option>
+                  <option value="hi-IN">हिन्दी (IN)</option>
                 </select>
                 {androidVoices.length > 0 ? (
                   <select
@@ -1582,13 +1689,94 @@ export function GalleryView({
             </button>
           </div>
 
+          {/* Automatic Per-Language Offline Model Readiness Banner */}
+          {recommendedLangPack && (
+            <div
+              className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-xs ${
+                downloadedLangPack && downloadedLangRecord
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-100'
+              }`}
+            >
+              <div className="flex items-start sm:items-center gap-2 min-w-0">
+                <HardDrive className="h-4 w-4 shrink-0 mt-0.5 sm:mt-0 text-current" />
+                <div className="min-w-0">
+                  {downloadedLangPack && downloadedLangRecord ? (
+                    <>
+                      <p className="font-semibold">
+                        {lang === 'bn'
+                          ? `${voiceLangTag} অফলাইন মডেল রেডি ✓`
+                          : `${voiceLangTag} Offline Model Ready ✓`}
+                      </p>
+                      <p className="text-[11px] opacity-85 truncate">
+                        {downloadedLangPack.piperModelFilename} ·{' '}
+                        {Number(downloadedLangRecord.sizeBytes) > 0
+                          ? `${(Number(downloadedLangRecord.sizeBytes) / (1024 * 1024)).toFixed(1)} MB`
+                          : `~${downloadedLangPack.approxSizeMb} MB`}{' '}
+                        ({String(downloadedLangRecord.storageType || 'local').toUpperCase()})
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-semibold">
+                        {lang === 'bn'
+                          ? `${voiceLangTag}-এর অফলাইন Piper মডেল ডিভাইসে সেভ নেই`
+                          : `Offline Piper model for ${voiceLangTag} not saved locally yet`}
+                      </p>
+                      <p className="text-[11px] opacity-85">
+                        {lang === 'bn'
+                          ? `ইন্টারনেট ছাড়াই চালাতে "${recommendedLangPack.piperModelFilename}" (~${recommendedLangPack.approxSizeMb} MB) ডাউনলোড করুন।`
+                          : `Download "${recommendedLangPack.piperModelFilename}" (~${recommendedLangPack.approxSizeMb} MB) for local storage.`}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {!downloadedLangPack && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {downloadingModelId === recommendedLangPack.id && downloadProgressInfo ? (
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-tabular text-[11px] font-bold">
+                        {downloadProgressInfo.pct}% (
+                        {(downloadProgressInfo.downloadedBytes / (1024 * 1024)).toFixed(1)} MB)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCancelModelDownload}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-red-400/50 bg-red-500/20 px-3 text-[11px] font-semibold text-red-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={Boolean(downloadingModelId)}
+                      onClick={() => void handleDownloadModelPack(recommendedLangPack)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#C8F904] px-3.5 text-xs font-bold text-[#070908] hover:bg-[#d6ff2e] disabled:opacity-60"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>
+                        {lang === 'bn'
+                          ? `মডেল ডাউনলোড (~${recommendedLangPack.approxSizeMb} MB)`
+                          : `Download Model (~${recommendedLangPack.approxSizeMb} MB)`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {voiceStatusNote && (
             <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
               {voiceStatusNote}
             </p>
           )}
 
-          {/* On-Demand Multi-Model Voice Pack Store (Zero APK/Bundle Bloat) */}
+          {/* On-Demand Multi-Model Piper ONNX Store (Zero APK/Bundle Bloat) */}
           <div className="rounded-2xl border border-white/[0.08] bg-[#0B0E14]/90 p-3 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
@@ -1599,8 +1787,8 @@ export function GalleryView({
                 <Package className="h-4 w-4 text-[#C8F904]" />
                 <span className="text-xs sm:text-sm font-bold text-white">
                   {lang === 'bn'
-                    ? `ভয়েস মডেল ডাউনলোড স্টোর (${downloadedModelIds.size}টি সেভ করা)`
-                    : `Voice Model Store (${downloadedModelIds.size} Downloaded)`}
+                    ? `অফলাইন Piper ONNX মডেল ম্যানেজার (${downloadedModelsCount}টি সেভ করা)`
+                    : `Offline Piper ONNX Model Store (${downloadedModelsCount} Saved)`}
                 </span>
                 <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-[#C9D1D9]">
                   {showModelManager ? (lang === 'bn' ? 'লুকান' : 'Hide') : lang === 'bn' ? 'খুলুন' : 'Open'}
@@ -1637,8 +1825,9 @@ export function GalleryView({
                   <div className="flex flex-wrap gap-1.5">
                     {[
                       { id: 'all' as const, labelBn: 'সব মডেল', labelEn: 'All' },
-                      { id: 'bn' as const, labelBn: 'বাংলা মডেল', labelEn: 'Bengali' },
-                      { id: 'en' as const, labelBn: 'English Models', labelEn: 'English' },
+                      { id: 'bn' as const, labelBn: 'বাংলা (Bengali)', labelEn: 'Bengali' },
+                      { id: 'en' as const, labelBn: 'English', labelEn: 'English' },
+                      { id: 'hi' as const, labelBn: 'হিন্দি (Hindi)', labelEn: 'Hindi' },
                       { id: 'fx' as const, labelBn: 'স্টুডিও FX', labelEn: 'FX' },
                     ].map((tab) => (
                       <button
@@ -1657,8 +1846,8 @@ export function GalleryView({
                   </div>
                   <span className="text-[10px] text-[#8B949E]">
                     {lang === 'bn'
-                      ? 'প্রয়োজনীয় মডেলটি আলাদাভাবে ডাউনলোড করলে অ্যাপ ভারী হবে না।'
-                      : 'Download only the models you need — zero APK bloat.'}
+                      ? 'প্রয়োজনীয় .onnx মডেল ডিভাইসে সেভ হবে — অ্যাপ বা APK ভারী হবে না।'
+                      : 'Downloads .onnx checkpoints to device storage on demand — zero APK bloat.'}
                   </span>
                 </div>
 
@@ -1666,9 +1855,20 @@ export function GalleryView({
                   {AVAILABLE_VOICE_MODEL_PACKS.filter(
                     (m) => modelCategoryFilter === 'all' || m.category === modelCategoryFilter,
                   ).map((model) => {
-                    const isDownloaded = downloadedModelIds.has(model.id);
+                    const savedRec = downloadedModelsMap[model.id];
+                    const isDownloaded = Boolean(savedRec);
                     const isActive = activeModelId === model.id;
                     const isBusy = downloadingModelId === model.id;
+                    const pct = isBusy && downloadProgressInfo ? downloadProgressInfo.pct : 0;
+                    const loadedMb =
+                      isBusy && downloadProgressInfo
+                        ? (downloadProgressInfo.downloadedBytes / (1024 * 1024)).toFixed(1)
+                        : '0.0';
+                    const totalMb =
+                      isBusy && downloadProgressInfo && downloadProgressInfo.totalBytes > 0
+                        ? (downloadProgressInfo.totalBytes / (1024 * 1024)).toFixed(1)
+                        : String(model.approxSizeMb);
+
                     return (
                       <div
                         key={model.id}
@@ -1683,7 +1883,12 @@ export function GalleryView({
                             <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold text-[#C8F904]">
                               {model.qualityLabel}
                             </span>
-                            <span className="text-[10px] text-[#8B949E]">{model.langTag}</span>
+                            <span className="font-mono-tabular text-[10px] text-[#8B949E]">
+                              {model.langTag} ·{' '}
+                              {savedRec && savedRec.sizeBytes > 0
+                                ? `${(savedRec.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                                : `~${model.approxSizeMb} MB`}
+                            </span>
                           </div>
                           <h4 className="text-xs font-bold text-white">
                             {lang === 'bn' ? model.nameBn : model.nameEn}
@@ -1691,61 +1896,88 @@ export function GalleryView({
                           <p className="text-[11px] text-[#9DA7B3] line-clamp-2">
                             {lang === 'bn' ? model.subtitleBn : model.subtitleEn}
                           </p>
+                          <p className="truncate font-mono-tabular text-[10px] text-[#6E7681]">
+                            {model.piperModelFilename}
+                          </p>
                         </div>
 
-                        <div className="flex items-center gap-1.5 pt-1">
-                          {isDownloaded ? (
-                            <>
+                        <div className="space-y-1.5 pt-1">
+                          {isBusy && (
+                            <div className="space-y-1">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                                <div
+                                  className="h-full rounded-full bg-[#C8F904] transition-all"
+                                  style={{ width: `${Math.max(4, pct)}%` }}
+                                />
+                              </div>
+                              <div className="flex justify-between font-mono-tabular text-[10px] text-[#9DA7B3]">
+                                <span>
+                                  {loadedMb} / {totalMb} MB
+                                </span>
+                                <span>{pct}%</span>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-1.5">
+                            {isDownloaded ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUseVoiceModel(model)}
+                                  className={`flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
+                                    isActive
+                                      ? 'bg-[#C8F904] text-[#070908]'
+                                      : 'border border-[#C8F904]/50 bg-[#C8F904]/15 text-[#C8F904] hover:bg-[#C8F904]/25'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>
+                                    {isActive
+                                      ? lang === 'bn'
+                                        ? 'চালু আছে'
+                                        : 'Active'
+                                      : lang === 'bn'
+                                        ? 'ব্যবহার করুন'
+                                        : 'Use Model'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteModelPack(model)}
+                                  aria-label={lang === 'bn' ? 'মডেল মুছুন' : 'Delete Model'}
+                                  className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-xl border border-white/10 text-[#8B949E] hover:border-red-500/40 hover:text-red-400"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            ) : isBusy ? (
                               <button
                                 type="button"
-                                onClick={() => handleUseVoiceModel(model)}
-                                className={`flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
-                                  isActive
-                                    ? 'bg-[#C8F904] text-[#070908]'
-                                    : 'border border-[#C8F904]/50 bg-[#C8F904]/15 text-[#C8F904] hover:bg-[#C8F904]/25'
-                                }`}
+                                onClick={handleCancelModelDownload}
+                                className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/15 px-3 text-xs font-semibold text-red-200 hover:bg-red-500/25"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <X className="h-3.5 w-3.5" />
                                 <span>
-                                  {isActive
-                                    ? lang === 'bn'
-                                      ? 'চালু আছে'
-                                      : 'Active'
-                                    : lang === 'bn'
-                                      ? 'ব্যবহার করুন'
-                                      : 'Use Model'}
+                                  {lang === 'bn' ? `বাতিল করুন (${pct}%)` : `Cancel (${pct}%)`}
                                 </span>
                               </button>
+                            ) : (
                               <button
                                 type="button"
-                                onClick={() => void handleDeleteModelPack(model)}
-                                aria-label={lang === 'bn' ? 'মডেল মুছুন' : 'Delete Model'}
-                                className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-xl border border-white/10 text-[#8B949E] hover:border-red-500/40 hover:text-red-400"
+                                disabled={Boolean(downloadingModelId)}
+                                onClick={() => void handleDownloadModelPack(model)}
+                                className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] px-3 text-xs font-semibold text-white hover:bg-[#FF5733] disabled:opacity-60 transition-colors"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={Boolean(downloadingModelId)}
-                              onClick={() => void handleDownloadModelPack(model)}
-                              className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] px-3 text-xs font-semibold text-white hover:bg-[#FF5733] disabled:opacity-60 transition-colors"
-                            >
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
                                 <Download className="h-3.5 w-3.5" />
-                              )}
-                              <span>
-                                {isBusy
-                                  ? `${lang === 'bn' ? 'ডাউনলোড হচ্ছে' : 'Downloading'} ${downloadProgressPct}%`
-                                  : lang === 'bn'
-                                    ? 'ডাউনলোড করুন'
-                                    : 'Download Model'}
-                              </span>
-                            </button>
-                          )}
+                                <span>
+                                  {lang === 'bn'
+                                    ? `ডাউনলোড (~${model.approxSizeMb} MB)`
+                                    : `Download (~${model.approxSizeMb} MB)`}
+                                </span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
