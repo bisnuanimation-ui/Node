@@ -571,6 +571,7 @@ public final class GalleryDownloadHelper {
 const chromaTypeJsBridgeJava = `package com.chromatypestudio.app;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.AppOpsManager;
 import android.app.Dialog;
@@ -662,6 +663,7 @@ public class ChromaTypeJsBridge {
     private final WebView targetWebView;
     private TextToSpeech ttsEngine = null;
     private volatile boolean ttsReady = false;
+    private volatile boolean modelDownloadCancelRequested = false;
     private final Map<String, File> pendingTtsWavFiles = Collections.synchronizedMap(new HashMap<>());
 
     public ChromaTypeJsBridge(Context context) {
@@ -1605,6 +1607,14 @@ public class ChromaTypeJsBridge {
                 throw new Exception("HTTP " + (conn != null ? conn.getResponseCode() : 0));
             }
             long totalBytes = conn.getContentLengthLong();
+            if (totalBytes > 0 && destFile.getParentFile() != null) {
+                long usable = destFile.getParentFile().getUsableSpace();
+                if (totalBytes + (64L * 1024L * 1024L) > usable) {
+                    long neededMb = (totalBytes / (1024L * 1024L)) + 64L;
+                    long freeMb = usable / (1024L * 1024L);
+                    throw new Exception("Insufficient phone storage: needs " + neededMb + " MB free (available: " + freeMb + " MB)");
+                }
+            }
             long written = 0;
             long lastEmit = 0;
             byte[] buf = new byte[32768];
@@ -1612,6 +1622,9 @@ public class ChromaTypeJsBridge {
                  FileOutputStream fos = new FileOutputStream(partFile)) {
                 int read;
                 while ((read = in.read(buf)) != -1) {
+                    if (modelDownloadCancelRequested) {
+                        throw new Exception("Download canceled");
+                    }
                     fos.write(buf, 0, read);
                     written += read;
                     if (emitProgress && (written - lastEmit > 262144 || (totalBytes > 0 && written == totalBytes))) {
@@ -1639,6 +1652,11 @@ public class ChromaTypeJsBridge {
     }
 
     @JavascriptInterface
+    public void cancelPiperModelDownload() {
+        modelDownloadCancelRequested = true;
+    }
+
+    @JavascriptInterface
     public boolean downloadPiperModelFiles(
         String modelId,
         String onnxUrl,
@@ -1649,6 +1667,7 @@ public class ChromaTypeJsBridge {
         if (onnxUrl == null || onnxFilename == null || onnxFilename.trim().isEmpty()) {
             return false;
         }
+        modelDownloadCancelRequested = false;
         final String safeOnnx = onnxFilename.replaceAll("[^a-zA-Z0-9._-]", "_");
         final String safeCfg = (configFilename == null || configFilename.trim().isEmpty())
             ? (safeOnnx + ".json")
@@ -1687,7 +1706,7 @@ public class ChromaTypeJsBridge {
             if (files == null) return "[]";
             JSONArray arr = new JSONArray();
             for (File f : files) {
-                if (f.isFile() && f.getName().endsWith(".onnx")) {
+                if (f.isFile() && (f.getName().endsWith(".onnx") || f.getName().endsWith(".pth"))) {
                     JSONObject obj = new JSONObject();
                     obj.put("filename", f.getName());
                     obj.put("sizeBytes", f.length());
@@ -1716,6 +1735,35 @@ public class ChromaTypeJsBridge {
             return ok;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    @JavascriptInterface
+    public String getDeviceHardwareCapabilitiesJson() {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("cpuCores", Runtime.getRuntime().availableProcessors());
+            String abi = (Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0)
+                ? Build.SUPPORTED_ABIS[0]
+                : "arm64-v8a";
+            obj.put("abi", abi);
+            obj.put("nnapiAvailable", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P);
+            obj.put("sdkInt", Build.VERSION.SDK_INT);
+
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                obj.put("totalRamMb", Math.round(mi.totalMem / (1024.0 * 1024.0)));
+                obj.put("availRamMb", Math.round(mi.availMem / (1024.0 * 1024.0)));
+            }
+            File dir = context.getFilesDir();
+            if (dir != null) {
+                obj.put("freeStorageMb", Math.round(dir.getUsableSpace() / (1024.0 * 1024.0)));
+            }
+            return obj.toString();
+        } catch (Exception e) {
+            return "{}";
         }
     }
 

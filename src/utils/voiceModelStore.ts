@@ -2,13 +2,19 @@ import { apiUrl } from './apiUrl';
 import { getAndroidNativeBridge } from './galleryStore';
 import { VoiceDspPreset } from './sfxSynth';
 
-export type VoiceModelCategory = 'bn' | 'en' | 'hi' | 'fx';
+export type VoiceModelCategory = 'ultra' | 'en' | 'hi';
 
 export interface VoiceModelPack {
   id: string;
   category: VoiceModelCategory;
-  langTag: 'bn-BD' | 'bn-IN' | 'en-US' | 'en-GB' | 'hi-IN';
-  engineLabel: 'Piper ONNX + Device TTS' | 'Studio DSP';
+  langTag: 'en-US' | 'hi-IN';
+  engineLabel:
+    | 'Piper ONNX + Device TTS'
+    | 'Kokoro-82M Neural ONNX'
+    | 'XTTS-v2 Studio Ultra';
+  isHeavyPro?: boolean;
+  minRamGb?: number;
+  minStorageMb?: number;
   nameBn: string;
   nameEn: string;
   subtitleBn: string;
@@ -32,6 +38,17 @@ export interface VoiceModelPack {
   };
 }
 
+export interface DeviceComputeCapabilities {
+  platform: 'android' | 'web';
+  cpuCores: number;
+  abi: string;
+  totalRamGb: number | null;
+  availRamMb: number | null;
+  freeStorageMb: number | null;
+  acceleratorLabel: string;
+  canRunHeavy1Gb: boolean;
+}
+
 export interface StoredVoiceModelRecord {
   id: string;
   downloadedAt: number;
@@ -52,196 +69,118 @@ export interface ModelDownloadProgress {
 
 export const AVAILABLE_VOICE_MODEL_PACKS: VoiceModelPack[] = [
   {
-    id: 'bn-bd-neural',
-    category: 'bn',
-    langTag: 'bn-BD',
-    engineLabel: 'Piper ONNX + Device TTS',
-    nameBn: 'বাংলা (BD) — Piper Google Medium HD',
-    nameEn: 'Bengali (BD) — Piper Google Medium HD',
-    subtitleBn: 'rhasspy/piper-voices অফলাইন বাংলা (BD/IN) অন-ডিভাইস মডেল ও ন্যাচারাল স্টোরিটেলার।',
-    subtitleEn: 'On-device Piper Bengali multi-speaker model (bn_BD-google-medium.onnx).',
-    qualityLabel: 'Bangla ONNX',
-    approxSizeMb: 63,
-    piperModelFilename: 'bn_BD-google-medium.onnx',
-    piperConfigFilename: 'bn_BD-google-medium.onnx.json',
-    piperOnnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_BD/google/medium/bn_BD-google-medium.onnx?download=true',
-    piperConfigUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_BD/google/medium/bn_BD-google-medium.onnx.json?download=true',
-    sampleTextBn: 'নমস্কার ও স্বাগতম! আজকের গল্পটি শুনুন স্পষ্ট ও ন্যাচারাল বাংলা ভয়েসে।',
-    sampleTextEn: 'নমস্কার ও স্বাগতম! আজকের গল্পটি শুনুন স্পষ্ট ও ন্যাচারাল বাংলা ভয়েসে।',
+    id: 'xtts-v2-ultra',
+    category: 'ultra',
+    langTag: 'hi-IN',
+    engineLabel: 'XTTS-v2 Studio Ultra',
+    isHeavyPro: true,
+    minRamGb: 6,
+    minStorageMb: 2100,
+    nameBn: 'Coqui XTTS-v2 Studio Ultra (~1.87 GB)',
+    nameEn: 'Coqui XTTS-v2 Studio Ultra (~1.87 GB)',
+    subtitleBn:
+      'সবচেয়ে পাওয়ারফুল মাল্টি-ল্যাঙ্গুয়েজ স্টুডিও ভয়েস ক্লোনিং মডেল (~১.৮৭ জিবি) — ৬GB+ RAM ও ফাস্ট CPU/NNAPI প্রসেসরের জন্য।',
+    subtitleEn:
+      'Flagship ~1.87 GB multi-language neural voice checkpoint (EN/HI & cloning). Uses device CPU/RAM storage.',
+    qualityLabel: 'ULTRA ~1.8GB',
+    approxSizeMb: 1870,
+    piperModelFilename: 'xtts-v2-model.pth',
+    piperConfigFilename: 'xtts-v2-config.json',
+    piperOnnxUrl: 'https://huggingface.co/coqui/XTTS-v2/resolve/main/model.pth?download=true',
+    piperConfigUrl: 'https://huggingface.co/coqui/XTTS-v2/resolve/main/config.json?download=true',
+    sampleTextBn: 'नमस्ते और स्वागत है! स्टूडियो क्वालिटी ऑफ़लाइन न्यूरोल वॉइस इंजन तैयार है।',
+    sampleTextEn: 'Studio-grade flagship offline neural synthesis initialized on device compute.',
     pitch: 1.0,
     rate: 0.98,
     dspPreset: 'studio',
-    mixer: { pitchScale: 1.0, bassPunch: 52, reverbPct: 24, echoPct: 8 },
+    mixer: { pitchScale: 1.0, bassPunch: 56, reverbPct: 24, echoPct: 8 },
   },
   {
-    id: 'bn-in-broadcast',
-    category: 'bn',
-    langTag: 'bn-IN',
-    engineLabel: 'Piper ONNX + Device TTS',
-    nameBn: 'বাংলা (IN) — নিউজ ও টিউটোরিয়াল ক্লিয়ার',
-    nameEn: 'Bengali (IN) — News & Tutorial Crisp',
-    subtitleBn: 'স্পষ্ট ভারত-বাংলা উচ্চারণ, টিউটোরিয়াল ও নিউজ ক্লিপের জন্য বাংলা অন-ডিভাইস প্যাক।',
-    subtitleEn: 'Bengali India regional profile backed by local Piper Bengali checkpoint.',
-    qualityLabel: 'Bangla IN',
-    approxSizeMb: 63,
-    piperModelFilename: 'bn_BD-google-medium.onnx',
-    piperConfigFilename: 'bn_BD-google-medium.onnx.json',
-    piperOnnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_BD/google/medium/bn_BD-google-medium.onnx?download=true',
-    piperConfigUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_BD/google/medium/bn_BD-google-medium.onnx.json?download=true',
-    sampleTextBn: 'হ্যালো বন্ধুরা! ইন্টারনেট ছাড়াই তৈরি করুন ক্লিয়ার বাংলা ভয়েস।',
-    sampleTextEn: 'হ্যালো বন্ধুরা! ইন্টারনেট ছাড়াই তৈরি করুন ক্লিয়ার বাংলা ভয়েস।',
-    pitch: 1.04,
-    rate: 1.04,
-    dspPreset: 'studio',
-    mixer: { pitchScale: 1.02, bassPunch: 40, reverbPct: 12, echoPct: 5 },
-  },
-  {
-    id: 'en-us-neural',
+    id: 'kokoro-82m-fp32-pro',
     category: 'en',
     langTag: 'en-US',
-    engineLabel: 'Piper ONNX + Device TTS',
-    nameBn: 'English (US) — Piper Lessac Medium',
-    nameEn: 'English (US) — Piper Lessac Medium',
-    subtitleBn: 'ইংরেজি রিলস, শর্টস ও পডকাস্টের জন্য অফলাইন Piper Lessac HD মডেল।',
-    subtitleEn: 'On-device American English voice checkpoint (en_US-lessac-medium.onnx).',
-    qualityLabel: 'English US',
-    approxSizeMb: 63,
-    piperModelFilename: 'en_US-lessac-medium.onnx',
-    piperConfigFilename: 'en_US-lessac-medium.onnx.json',
+    engineLabel: 'Kokoro-82M Neural ONNX',
+    isHeavyPro: true,
+    minRamGb: 4,
+    minStorageMb: 450,
+    nameBn: 'Kokoro-82M FP32 Studio Neural (326 MB)',
+    nameEn: 'Kokoro-82M FP32 Studio Neural (326 MB)',
+    subtitleBn:
+      'ফুল-প্রিসিশন ৩২-বিট Kokoro নিউরাল ONNX — মানুষের মতো ন্যাচারাল ইংরেজি ও হিন্দি ভয়েসের জন্য সেরা।',
+    subtitleEn:
+      'Full-precision 82M neural ONNX weights (model.onnx) for human-like studio speech using local CPU/GPU.',
+    qualityLabel: 'PRO 326MB',
+    approxSizeMb: 326,
+    piperModelFilename: 'kokoro-82m-fp32.onnx',
+    piperConfigFilename: 'kokoro-82m-config.json',
     piperOnnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx?download=true',
+      'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx?download=true',
     piperConfigUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json?download=true',
-    sampleTextBn: 'Welcome to ChromaType Studio! Offline voice synthesis is ready.',
-    sampleTextEn: 'Welcome to ChromaType Studio! Offline voice synthesis is ready.',
+      'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/config.json?download=true',
+    sampleTextBn: 'Experience studio-grade natural neural voiceover rendered offline on your phone CPU.',
+    sampleTextEn: 'Experience studio-grade natural neural voiceover rendered offline on your phone CPU.',
     pitch: 1.0,
     rate: 1.0,
     dspPreset: 'studio',
-    mixer: { pitchScale: 1.0, bassPunch: 48, reverbPct: 18, echoPct: 8 },
+    mixer: { pitchScale: 1.0, bassPunch: 50, reverbPct: 20, echoPct: 6 },
   },
   {
-    id: 'en-us-amy',
+    id: 'kokoro-82m-fp16-pro',
+    category: 'hi',
+    langTag: 'hi-IN',
+    engineLabel: 'Kokoro-82M Neural ONNX',
+    isHeavyPro: true,
+    minRamGb: 3,
+    minStorageMb: 260,
+    nameBn: 'Kokoro-82M FP16 Mobile HD (169 MB)',
+    nameEn: 'Kokoro-82M FP16 Mobile HD (169 MB)',
+    subtitleBn:
+      'ফোনের NPU/GPU-তে দ্রুত চলার জন্য অপ্টিমাইজড ১৬-বিট Kokoro-82M (ইংরেজি ও হিন্দি সাপোর্ট)।',
+    subtitleEn:
+      'Mobile hardware-accelerated FP16 Kokoro-82M ONNX (model_fp16.onnx) with Hindi & English support.',
+    qualityLabel: 'HD 169MB',
+    approxSizeMb: 169,
+    piperModelFilename: 'kokoro-82m-fp16.onnx',
+    piperConfigFilename: 'kokoro-82m-config.json',
+    piperOnnxUrl:
+      'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_fp16.onnx?download=true',
+    piperConfigUrl:
+      'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/config.json?download=true',
+    sampleTextBn: 'नमस्ते! मोबाइल प्रोसेसर पर तेज़ और क्रिस्प ऑफ़लाइन वॉइस जेनरेटर तैयार है।',
+    sampleTextEn: 'Fast GPU and ARM64 neural voice synthesis ready directly on your phone.',
+    pitch: 1.0,
+    rate: 1.0,
+    dspPreset: 'studio',
+    mixer: { pitchScale: 1.0, bassPunch: 48, reverbPct: 18, echoPct: 6 },
+  },
+  {
+    id: 'piper-lessac-high-pro',
     category: 'en',
     langTag: 'en-US',
     engineLabel: 'Piper ONNX + Device TTS',
-    nameBn: 'English (US) — Piper Amy Female',
-    nameEn: 'English (US) — Piper Amy Female',
-    subtitleBn: 'ইংরেজি ভিডিও ও এক্সপ্লেইনারের জন্য মিষ্টি ফিমেল Piper Amy মডেল।',
-    subtitleEn: 'On-device US Female voice checkpoint (en_US-amy-medium.onnx).',
-    qualityLabel: 'English Female',
-    approxSizeMb: 63,
-    piperModelFilename: 'en_US-amy-medium.onnx',
-    piperConfigFilename: 'en_US-amy-medium.onnx.json',
+    isHeavyPro: true,
+    minRamGb: 2,
+    minStorageMb: 180,
+    nameBn: 'Piper Lessac High Quality 22kHz (114 MB)',
+    nameEn: 'Piper Lessac High Quality 22kHz (114 MB)',
+    subtitleBn:
+      'পাইপার হাই-কোয়ালিটি হেভি প্যাক (en_US-lessac-high.onnx) — অডিওবুক ও ইউটিউব ডাবিংয়ের জন্য।',
+    subtitleEn:
+      'High-fidelity 22kHz Piper neural checkpoint tuned for crisp documentaries and narration.',
+    qualityLabel: 'HIGH 114MB',
+    approxSizeMb: 114,
+    piperModelFilename: 'en_US-lessac-high.onnx',
+    piperConfigFilename: 'en_US-lessac-high.onnx.json',
     piperOnnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx?download=true',
+      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/high/en_US-lessac-high.onnx?download=true',
     piperConfigUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json?download=true',
-    sampleTextBn: 'Create crisp voiceovers offline without any server or API costs.',
-    sampleTextEn: 'Create crisp voiceovers offline without any server or API costs.',
-    pitch: 1.08,
-    rate: 1.0,
-    dspPreset: 'studio',
-    mixer: { pitchScale: 1.04, bassPunch: 42, reverbPct: 18, echoPct: 6 },
-  },
-  {
-    id: 'en-gb-narrator',
-    category: 'en',
-    langTag: 'en-GB',
-    engineLabel: 'Piper ONNX + Device TTS',
-    nameBn: 'English (UK) — Piper Alba Narrator',
-    nameEn: 'English (UK) — Piper Alba Narrator',
-    subtitleBn: 'ব্রিটিশ ডকুমেন্টারি ও স্টোরি ন্যারেশনের জন্য অফলাইন Alba মডেল।',
-    subtitleEn: 'On-device British English checkpoint (en_GB-alba-medium.onnx).',
-    qualityLabel: 'English UK',
-    approxSizeMb: 63,
-    piperModelFilename: 'en_GB-alba-medium.onnx',
-    piperConfigFilename: 'en_GB-alba-medium.onnx.json',
-    piperOnnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alba/medium/en_GB-alba-medium.onnx?download=true',
-    piperConfigUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alba/medium/en_GB-alba-medium.onnx.json?download=true',
-    sampleTextBn: 'In a world shaped by sound and motion, every frame tells a story.',
-    sampleTextEn: 'In a world shaped by sound and motion, every frame tells a story.',
-    pitch: 0.96,
-    rate: 0.94,
-    dspPreset: 'hall',
-    mixer: { pitchScale: 0.98, bassPunch: 56, reverbPct: 48, echoPct: 18 },
-  },
-  {
-    id: 'hi-in-priyamvada',
-    category: 'hi',
-    langTag: 'hi-IN',
-    engineLabel: 'Piper ONNX + Device TTS',
-    nameBn: 'হিন্দি (IN) — Piper Priyamvada Female',
-    nameEn: 'Hindi (IN) — Piper Priyamvada Female',
-    subtitleBn: 'রিলস, স্টোরি ও হিন্দি ন্যারেশনের জন্য অফলাইন Piper Priyamvada মডেল।',
-    subtitleEn: 'On-device Hindi female voice checkpoint (hi_IN-priyamvada-medium.onnx).',
-    qualityLabel: 'Hindi ONNX',
-    approxSizeMb: 63,
-    piperModelFilename: 'hi_IN-priyamvada-medium.onnx',
-    piperConfigFilename: 'hi_IN-priyamvada-medium.onnx.json',
-    piperOnnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx?download=true',
-    piperConfigUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx.json?download=true',
-    sampleTextBn: 'नमस्ते और स्वागत है! बिना इंटरनेट के अपनी आवाज़ और कहानी तैयार करें।',
-    sampleTextEn: 'नमस्ते और स्वागत है! बिना इंटरनेट के अपनी आवाज़ और कहानी तैयार करें।',
-    pitch: 1.02,
+      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/high/en_US-lessac-high.onnx.json?download=true',
+    sampleTextBn: 'Crystal-clear studio narration rendered offline at zero server cost.',
+    sampleTextEn: 'Crystal-clear studio narration rendered offline at zero server cost.',
+    pitch: 0.98,
     rate: 0.98,
     dspPreset: 'studio',
-    mixer: { pitchScale: 1.0, bassPunch: 48, reverbPct: 20, echoPct: 8 },
-  },
-  {
-    id: 'hi-in-rohan',
-    category: 'hi',
-    langTag: 'hi-IN',
-    engineLabel: 'Piper ONNX + Device TTS',
-    nameBn: 'হিন্দি (IN) — Piper Rohan Male',
-    nameEn: 'Hindi (IN) — Piper Rohan Male',
-    subtitleBn: 'হিন্দি টেক ভিডিও ও ডকুমেন্টারির জন্য অফলাইন Piper Rohan পুরুষ কণ্ঠ।',
-    subtitleEn: 'On-device Hindi male voice checkpoint (hi_IN-rohan-medium.onnx).',
-    qualityLabel: 'Hindi Male',
-    approxSizeMb: 63,
-    piperModelFilename: 'hi_IN-rohan-medium.onnx',
-    piperConfigFilename: 'hi_IN-rohan-medium.onnx.json',
-    piperOnnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx?download=true',
-    piperConfigUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx.json?download=true',
-    sampleTextBn: 'नमस्ते दोस्तों! आज हम बिना किसी API के ऑफ़लाइन वॉइस बनाएंगे।',
-    sampleTextEn: 'नमस्ते दोस्तों! आज हम बिना किसी API के ऑफ़लाइन वॉइस बनाएंगे।',
-    pitch: 0.92,
-    rate: 0.96,
-    dspPreset: 'deep',
-    mixer: { pitchScale: 0.94, bassPunch: 68, reverbPct: 26, echoPct: 10 },
-  },
-  {
-    id: 'fx-robot-ai',
-    category: 'fx',
-    langTag: 'bn-BD',
-    engineLabel: 'Studio DSP',
-    nameBn: 'রোবোটিক AI ভয়েস মডেল (বাংলা / EN / HI)',
-    nameEn: 'Cybernetic AI Robot Model',
-    subtitleBn: 'গেমিং ও সাই-ফাই এডিটের জন্য রোবোটিক ডিজিটাল ভয়েস DSP প্রোফাইল।',
-    subtitleEn: 'Metallic ring-modulated voice DSP profile.',
-    qualityLabel: 'AI Robot FX',
-    approxSizeMb: 1,
-    piperModelFilename: 'bn_BD-google-medium.onnx',
-    piperConfigFilename: 'bn_BD-google-medium.onnx.json',
-    piperOnnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_BD/google/medium/bn_BD-google-medium.onnx?download=true',
-    piperConfigUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/bn/bn_BD/google/medium/bn_BD-google-medium.onnx.json?download=true',
-    sampleTextBn: 'সিস্টেম অনলাইন। অরিজিনাল অডিও প্রসেসিং শুরু হয়েছে।',
-    sampleTextEn: 'System online. Zero-cost offline audio engine ready.',
-    pitch: 0.78,
-    rate: 0.95,
-    dspPreset: 'robot',
-    mixer: { pitchScale: 0.94, bassPunch: 50, reverbPct: 28, echoPct: 24 },
+    mixer: { pitchScale: 1.0, bassPunch: 54, reverbPct: 22, echoPct: 8 },
   },
 ];
 
@@ -322,6 +261,77 @@ async function removeFileFromIndexedDb(filename: string): Promise<void> {
   }
 }
 
+function canUseOpfs(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function';
+}
+
+async function streamUrlToOpfs(
+  targetUrl: string,
+  filename: string,
+  signal: AbortSignal | undefined,
+  onChunk: (loaded: number, total: number) => void,
+): Promise<number> {
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle('piper_models', { create: true });
+  const tryUrls = [
+    targetUrl,
+    apiUrl(`/api/proxy-media?inline=1&url=${encodeURIComponent(targetUrl)}`),
+  ];
+
+  let lastErr: unknown = null;
+  for (const candidate of tryUrls) {
+    let writable: FileSystemWritableFileStream | null = null;
+    try {
+      const res = await fetch(candidate, { signal });
+      if (!res.ok) {
+        lastErr = new Error(`HTTP ${res.status}`);
+        continue;
+      }
+      const total = Number(res.headers.get('content-length') || 0);
+      const fileHandle = await dir.getFileHandle(filename, { create: true });
+      writable = await fileHandle.createWritable();
+
+      if (!res.body) {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        await writable.write(buf);
+        await writable.close();
+        writable = null;
+        onChunk(buf.byteLength, total || buf.byteLength);
+        return buf.byteLength;
+      }
+
+      const reader = res.body.getReader();
+      let loaded = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          const cleanChunk = new Uint8Array(value.byteLength);
+          cleanChunk.set(value);
+          await writable.write(cleanChunk.buffer);
+          loaded += value.byteLength;
+          onChunk(loaded, total);
+        }
+      }
+      await writable.close();
+      writable = null;
+      return loaded;
+    } catch (err) {
+      if (writable) {
+        try {
+          await writable.abort();
+        } catch {
+          // ignore
+        }
+      }
+      await removeFileFromOpfs(filename);
+      if (signal?.aborted) throw err;
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('OPFS stream download failed');
+}
+
 async function fetchBinaryWithProgress(
   targetUrl: string,
   signal: AbortSignal | undefined,
@@ -373,8 +383,92 @@ async function fetchBinaryWithProgress(
   throw lastErr instanceof Error ? lastErr : new Error('Model download failed');
 }
 
+export async function getDeviceComputeCapabilities(): Promise<DeviceComputeCapabilities> {
+  const nativeBridge = getAndroidNativeBridge();
+  if (
+    nativeBridge?.isNativeAndroid?.() &&
+    typeof nativeBridge.getDeviceHardwareCapabilitiesJson === 'function'
+  ) {
+    try {
+      const parsed = JSON.parse(nativeBridge.getDeviceHardwareCapabilitiesJson() || '{}') as {
+        cpuCores?: number;
+        abi?: string;
+        totalRamMb?: number;
+        availRamMb?: number;
+        freeStorageMb?: number;
+        nnapiAvailable?: boolean;
+      };
+      const cpuCores = Number(parsed.cpuCores || 4);
+      const totalRamGb = parsed.totalRamMb
+        ? Number((parsed.totalRamMb / 1024).toFixed(1))
+        : null;
+      const availRamMb = parsed.availRamMb ?? null;
+      const freeStorageMb = parsed.freeStorageMb ?? null;
+      const canRunHeavy1Gb =
+        (totalRamGb === null || totalRamGb >= 3.5) &&
+        (freeStorageMb === null || freeStorageMb >= 2200);
+
+      return {
+        platform: 'android',
+        cpuCores,
+        abi: parsed.abi || 'arm64-v8a',
+        totalRamGb,
+        availRamMb,
+        freeStorageMb,
+        acceleratorLabel: parsed.nnapiAvailable
+          ? `Android NNAPI + ${parsed.abi || 'ARM64'} (${cpuCores}T)`
+          : `${parsed.abi || 'ARM64'} Multi-Core (${cpuCores}T)`,
+        canRunHeavy1Gb,
+      };
+    } catch {
+      // fall through to web probe
+    }
+  }
+
+  const cpuCores =
+    typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
+      ? navigator.hardwareConcurrency
+      : 4;
+  const deviceMemory =
+    typeof navigator !== 'undefined' && 'deviceMemory' in navigator
+      ? Number((navigator as unknown as { deviceMemory?: number }).deviceMemory || 0)
+      : 0;
+  let freeStorageMb: number | null = null;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+      const est = await navigator.storage.estimate();
+      if (typeof est.quota === 'number') {
+        const avail = Math.max(0, est.quota - Number(est.usage || 0));
+        freeStorageMb = Math.round(avail / (1024 * 1024));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+  const hasWasm = typeof WebAssembly === 'object';
+  return {
+    platform: 'web',
+    cpuCores,
+    abi: 'WASM',
+    totalRamGb: deviceMemory > 0 ? deviceMemory : null,
+    availRamMb: null,
+    freeStorageMb,
+    acceleratorLabel: hasWebGpu
+      ? `WebGPU + WASM SIMD (${cpuCores} Threads)`
+      : hasWasm
+        ? `WASM CPU Multi-Thread (${cpuCores} Cores)`
+        : `CPU (${cpuCores} Cores)`,
+    canRunHeavy1Gb:
+      (deviceMemory === 0 || deviceMemory >= 4) &&
+      (freeStorageMb === null || freeStorageMb >= 2200),
+  };
+}
+
 export async function listDownloadedVoiceModels(): Promise<StoredVoiceModelRecord[]> {
   const map = new Map<string, StoredVoiceModelRecord>();
+  const validPackIds = new Set(AVAILABLE_VOICE_MODEL_PACKS.map((p) => p.id));
+  const validFilenames = new Set(AVAILABLE_VOICE_MODEL_PACKS.map((p) => p.piperModelFilename));
 
   if (typeof indexedDB !== 'undefined') {
     try {
@@ -386,7 +480,21 @@ export async function listDownloadedVoiceModels(): Promise<StoredVoiceModelRecor
         req.onerror = () => reject(req.error);
       });
       for (const rec of idbList) {
-        if (!rec?.id || !rec.piperModelFilename || !Number(rec.sizeBytes)) {
+        if (!rec?.id || !validPackIds.has(rec.id) || !rec.piperModelFilename || !Number(rec.sizeBytes)) {
+          if (rec?.piperModelFilename && !validFilenames.has(rec.piperModelFilename)) {
+            void removeFileFromOpfs(rec.piperModelFilename);
+            if (rec.piperConfigFilename) void removeFileFromOpfs(rec.piperConfigFilename);
+            void removeFileFromIndexedDb(rec.piperModelFilename);
+            if (rec.piperConfigFilename) void removeFileFromIndexedDb(rec.piperConfigFilename);
+          }
+          if (rec?.id) {
+            try {
+              const delTx = db.transaction(MODEL_STORE_NAME, 'readwrite');
+              delTx.objectStore(MODEL_STORE_NAME).delete(rec.id);
+            } catch {
+              // ignore
+            }
+          }
           continue;
         }
         map.set(rec.id, {
@@ -401,7 +509,7 @@ export async function listDownloadedVoiceModels(): Promise<StoredVoiceModelRecor
     }
   }
 
-  // Reconcile with native Android filesystem (filesDir/piper_models/*.onnx)
+  // Reconcile with native Android filesystem (filesDir/piper_models/*.onnx|*.pth)
   const bridge = getAndroidNativeBridge();
   if (bridge?.isNativeAndroid?.() && typeof bridge.listLocalPiperModelsJson === 'function') {
     try {
@@ -411,6 +519,10 @@ export async function listDownloadedVoiceModels(): Promise<StoredVoiceModelRecor
       }>;
       for (const lf of localFiles) {
         if (!lf.filename) continue;
+        if (!validFilenames.has(lf.filename)) {
+          bridge.deleteLocalPiperModel?.(lf.filename, `${lf.filename}.json`);
+          continue;
+        }
         for (const pack of AVAILABLE_VOICE_MODEL_PACKS) {
           if (pack.piperModelFilename === lf.filename && !map.has(pack.id)) {
             map.set(pack.id, {
@@ -495,6 +607,7 @@ export async function downloadVoiceModelPack(
 
       if (signal) {
         signal.addEventListener('abort', () => {
+          nativeBridge.cancelPiperModelDownload?.();
           cleanup();
           reject(new DOMException('Aborted', 'AbortError'));
         });
@@ -514,29 +627,74 @@ export async function downloadVoiceModelPack(
       }
     });
   } else {
+    // Check free browser storage quota before streaming heavy (>100MB) checkpoints
+    if (model.approxSizeMb >= 100 && typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+      try {
+        const est = await navigator.storage.estimate();
+        if (typeof est.quota === 'number') {
+          const freeMb = Math.floor((est.quota - Number(est.usage || 0)) / (1024 * 1024));
+          if (freeMb > 0 && freeMb < model.approxSizeMb + 32) {
+            throw new Error(
+              `ব্রাউজার স্টোরেজে পর্যাপ্ত খালি জায়গা নেই (প্রয়োজন ${model.approxSizeMb} MB, খালি আছে ${freeMb} MB)।`,
+            );
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('স্টোরেজে')) throw err;
+      }
+    }
+
     onProgress?.({ pct: 2, downloadedBytes: 0, totalBytes: 0, stage: 'config' });
-    const configBytes = await fetchBinaryWithProgress(model.piperConfigUrl, signal, () => {});
-    const onnxBytes = await fetchBinaryWithProgress(
-      model.piperOnnxUrl,
-      signal,
-      (loaded, total) => {
-        const expectedTotal = total > 0 ? total : model.approxSizeMb * 1024 * 1024;
-        const pct = Math.min(96, Math.max(4, Math.round((loaded / expectedTotal) * 95)));
-        onProgress?.({ pct, downloadedBytes: loaded, totalBytes: total, stage: 'onnx' });
-      },
-    );
 
-    onProgress?.({ pct: 98, downloadedBytes: onnxBytes.byteLength, totalBytes: onnxBytes.byteLength, stage: 'saving' });
-    sizeBytes = onnxBytes.byteLength + configBytes.byteLength;
-
-    const savedCfgOpfs = await saveFileToOpfs(model.piperConfigFilename, configBytes);
-    const savedOnnxOpfs = await saveFileToOpfs(model.piperModelFilename, onnxBytes);
-    if (savedCfgOpfs && savedOnnxOpfs) {
+    if (canUseOpfs()) {
+      // Zero-RAM-overflow streaming directly to OPFS disk (safe for 326MB – 1.87GB files!)
+      const cfgSize = await streamUrlToOpfs(
+        model.piperConfigUrl,
+        model.piperConfigFilename,
+        signal,
+        () => {},
+      );
+      const modelSize = await streamUrlToOpfs(
+        model.piperOnnxUrl,
+        model.piperModelFilename,
+        signal,
+        (loaded, total) => {
+          const expectedTotal = total > 0 ? total : model.approxSizeMb * 1024 * 1024;
+          const pct = Math.min(97, Math.max(4, Math.round((loaded / expectedTotal) * 95)));
+          onProgress?.({ pct, downloadedBytes: loaded, totalBytes: total, stage: 'onnx' });
+        },
+      );
+      sizeBytes = cfgSize + modelSize;
       storageType = 'opfs';
     } else {
-      await saveFileToIndexedDb(model.piperConfigFilename, configBytes);
-      await saveFileToIndexedDb(model.piperModelFilename, onnxBytes);
-      storageType = 'indexeddb';
+      if (model.approxSizeMb > 500) {
+        throw new Error(
+          '১+ জিবির হেভি মডেল ব্রাউজারের OPFS বা Android APK ছাড়া RAM-এ সেভ করা সম্ভব নয়। Android APK বা আধুনিক Chrome ব্যবহার করুন।',
+        );
+      }
+      const configBytes = await fetchBinaryWithProgress(model.piperConfigUrl, signal, () => {});
+      const onnxBytes = await fetchBinaryWithProgress(
+        model.piperOnnxUrl,
+        signal,
+        (loaded, total) => {
+          const expectedTotal = total > 0 ? total : model.approxSizeMb * 1024 * 1024;
+          const pct = Math.min(96, Math.max(4, Math.round((loaded / expectedTotal) * 95)));
+          onProgress?.({ pct, downloadedBytes: loaded, totalBytes: total, stage: 'onnx' });
+        },
+      );
+
+      onProgress?.({ pct: 98, downloadedBytes: onnxBytes.byteLength, totalBytes: onnxBytes.byteLength, stage: 'saving' });
+      sizeBytes = onnxBytes.byteLength + configBytes.byteLength;
+
+      const savedCfgOpfs = await saveFileToOpfs(model.piperConfigFilename, configBytes);
+      const savedOnnxOpfs = await saveFileToOpfs(model.piperModelFilename, onnxBytes);
+      if (savedCfgOpfs && savedOnnxOpfs) {
+        storageType = 'opfs';
+      } else {
+        await saveFileToIndexedDb(model.piperConfigFilename, configBytes);
+        await saveFileToIndexedDb(model.piperModelFilename, onnxBytes);
+        storageType = 'indexeddb';
+      }
     }
   }
 

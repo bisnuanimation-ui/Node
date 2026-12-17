@@ -1,6 +1,7 @@
 import {
   AudioLines,
   CheckCircle2,
+  Cpu,
   Crown,
   Download,
   FileAudio,
@@ -45,7 +46,9 @@ import {
 } from '../utils/sfxSynth';
 import {
   AVAILABLE_VOICE_MODEL_PACKS,
+  DeviceComputeCapabilities,
   downloadVoiceModelPack,
+  getDeviceComputeCapabilities,
   listDownloadedVoiceModels,
   ModelDownloadProgress,
   removeDownloadedVoiceModel,
@@ -256,6 +259,7 @@ export function GalleryView({
   const [downloadingModelId, setDownloadingModelId] = useState<string | null>(null);
   const [downloadProgressInfo, setDownloadProgressInfo] = useState<ModelDownloadProgress | null>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
+  const [deviceCaps, setDeviceCaps] = useState<DeviceComputeCapabilities | null>(null);
   const [androidVoices, setAndroidVoices] = useState<
     Array<{ name: string; lang: string; quality: number; offline: boolean }>
   >([]);
@@ -285,6 +289,7 @@ export function GalleryView({
       }
       setDownloadedModelsMap(next);
     });
+    void getDeviceComputeCapabilities().then((caps) => setDeviceCaps(caps));
     refreshAndroidVoices();
     const timer = setTimeout(refreshAndroidVoices, 1200);
     return () => clearTimeout(timer);
@@ -937,7 +942,7 @@ export function GalleryView({
         (m) => m.sampleTextBn === voiceText.trim() || m.sampleTextEn === voiceText.trim(),
       );
     if (isDefaultOrSample) {
-      setVoiceText(model.langTag.startsWith('bn') ? model.sampleTextBn : model.sampleTextEn);
+      setVoiceText(lang === 'bn' ? model.sampleTextBn : model.sampleTextEn);
     }
     setVoiceStatusNote(
       lang === 'bn'
@@ -953,7 +958,9 @@ export function GalleryView({
     const prefix = nextTag.slice(0, 2).toLowerCase();
     const matchedPack =
       AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.langTag === nextTag && downloadedModelsMap[m.id]) ||
-      AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.category === prefix && downloadedModelsMap[m.id]);
+      AVAILABLE_VOICE_MODEL_PACKS.find(
+        (m) => m.langTag.slice(0, 2).toLowerCase() === prefix && downloadedModelsMap[m.id],
+      );
 
     if (matchedPack) {
       handleUseVoiceModel(matchedPack);
@@ -976,7 +983,7 @@ export function GalleryView({
 
     const fallbackSamplePack =
       AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.langTag === nextTag) ||
-      AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.category === prefix);
+      AVAILABLE_VOICE_MODEL_PACKS.find((m) => m.langTag.slice(0, 2).toLowerCase() === prefix);
     const isDefaultOrSample =
       !voiceText.trim() ||
       voiceText.includes('ChromaType Studio') ||
@@ -985,7 +992,7 @@ export function GalleryView({
       );
     if (isDefaultOrSample && fallbackSamplePack) {
       setVoiceText(
-        nextTag.startsWith('bn') ? fallbackSamplePack.sampleTextBn : fallbackSamplePack.sampleTextEn,
+        lang === 'bn' ? fallbackSamplePack.sampleTextBn : fallbackSamplePack.sampleTextEn,
       );
     }
   };
@@ -1051,7 +1058,7 @@ export function GalleryView({
 
   const selectedLangPrefix = voiceLangTag.slice(0, 2).toLowerCase() as 'bn' | 'en' | 'hi';
   const languageModelPacks = AVAILABLE_VOICE_MODEL_PACKS.filter(
-    (m) => m.category === selectedLangPrefix,
+    (m) => m.langTag.slice(0, 2).toLowerCase() === selectedLangPrefix,
   );
   const downloadedLangPack =
     languageModelPacks.find((m) => m.id === activeModelId && downloadedModelsMap[m.id]) ||
@@ -1821,14 +1828,52 @@ export function GalleryView({
 
             {showModelManager && (
               <>
+                {deviceCaps && (
+                  <div className="rounded-xl border border-white/[0.07] bg-[#07090D]/90 px-3 py-2 text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[#D1D5DB] min-w-0">
+                      <Cpu className="h-4 w-4 shrink-0 text-[#C8F904]" />
+                      <div className="min-w-0">
+                        <span className="font-semibold text-white">
+                          {lang === 'bn' ? 'ফোন প্রসেসর ও মেমোরি: ' : 'Device Compute: '}
+                        </span>
+                        <span className="font-mono-tabular text-[#C8F904]">
+                          {deviceCaps.acceleratorLabel}
+                        </span>
+                        {deviceCaps.totalRamGb ? ` · ${deviceCaps.totalRamGb} GB RAM` : ''}
+                        {deviceCaps.freeStorageMb !== null
+                          ? ` · ${
+                              deviceCaps.freeStorageMb >= 1024
+                                ? `${(deviceCaps.freeStorageMb / 1024).toFixed(1)} GB`
+                                : `${deviceCaps.freeStorageMb} MB`
+                            } ${lang === 'bn' ? 'ফ্রি' : 'Free'}`
+                          : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        deviceCaps.canRunHeavy1Gb
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-amber-500/15 text-amber-200 border border-amber-500/30'
+                      }`}
+                    >
+                      {deviceCaps.canRunHeavy1Gb
+                        ? lang === 'bn'
+                          ? 'হেভি ১GB+ মডেল সাপোর্টেড ✓'
+                          : 'Heavy 1GB+ Models Supported ✓'
+                        : lang === 'bn'
+                          ? 'মিডিয়াম/হাই মডেল উপযোগী (114–326 MB)'
+                          : 'Best with 114–326 MB Pro Models'}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-1.5">
                     {[
-                      { id: 'all' as const, labelBn: 'সব মডেল', labelEn: 'All' },
-                      { id: 'bn' as const, labelBn: 'বাংলা (Bengali)', labelEn: 'Bengali' },
-                      { id: 'en' as const, labelBn: 'English', labelEn: 'English' },
-                      { id: 'hi' as const, labelBn: 'হিন্দি (Hindi)', labelEn: 'Hindi' },
-                      { id: 'fx' as const, labelBn: 'স্টুডিও FX', labelEn: 'FX' },
+                      { id: 'all' as const, labelBn: 'সব প্রো মডেল', labelEn: 'All Pro Models' },
+                      { id: 'ultra' as const, labelBn: 'Ultra (~1.87 GB)', labelEn: 'Ultra (~1.87 GB)' },
+                      { id: 'en' as const, labelBn: 'English Pro', labelEn: 'English Pro' },
+                      { id: 'hi' as const, labelBn: 'Hindi / Multi Pro', labelEn: 'Hindi / Multi Pro' },
                     ].map((tab) => (
                       <button
                         key={tab.id}
@@ -1846,8 +1891,8 @@ export function GalleryView({
                   </div>
                   <span className="text-[10px] text-[#8B949E]">
                     {lang === 'bn'
-                      ? 'প্রয়োজনীয় .onnx মডেল ডিভাইসে সেভ হবে — অ্যাপ বা APK ভারী হবে না।'
-                      : 'Downloads .onnx checkpoints to device storage on demand — zero APK bloat.'}
+                      ? 'হেভি মডেল সরাসরি ডিস্ক স্টোরেজে স্ট্রিম হয় ও ফোনের CPU/NNAPI-তে চলে — APK ভারী হবে না।'
+                      : 'Heavy models stream directly to disk & run on phone CPU/NNAPI — zero APK bloat.'}
                   </span>
                 </div>
 
@@ -1868,6 +1913,14 @@ export function GalleryView({
                       isBusy && downloadProgressInfo && downloadProgressInfo.totalBytes > 0
                         ? (downloadProgressInfo.totalBytes / (1024 * 1024)).toFixed(1)
                         : String(model.approxSizeMb);
+                    const sizeBadge =
+                      savedRec && Number(savedRec.sizeBytes) > 0
+                        ? Number(savedRec.sizeBytes) >= 1024 * 1024 * 1000
+                          ? `${(Number(savedRec.sizeBytes) / (1024 * 1024 * 1024)).toFixed(2)} GB`
+                          : `${(Number(savedRec.sizeBytes) / (1024 * 1024)).toFixed(1)} MB`
+                        : model.approxSizeMb >= 1000
+                          ? `~${(model.approxSizeMb / 1024).toFixed(2)} GB`
+                          : `~${model.approxSizeMb} MB`;
 
                     return (
                       <div
@@ -1875,19 +1928,24 @@ export function GalleryView({
                         className={`rounded-2xl border p-3 flex flex-col justify-between gap-2.5 transition-colors ${
                           isActive
                             ? 'border-[#C8F904]/70 bg-[#C8F904]/[0.06]'
-                            : 'border-white/[0.08] bg-[#07090D]'
+                            : model.isHeavyPro
+                              ? 'border-[#FF5733]/35 bg-[#FF5733]/[0.04]'
+                              : 'border-white/[0.08] bg-[#07090D]'
                         }`}
                       >
                         <div className="space-y-1">
                           <div className="flex items-center justify-between gap-1.5">
-                            <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold text-[#C8F904]">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                model.isHeavyPro
+                                  ? 'border-[#FF5733]/40 bg-[#FF5733]/15 text-[#FF8A6B]'
+                                  : 'border-white/10 bg-white/[0.05] text-[#C8F904]'
+                              }`}
+                            >
                               {model.qualityLabel}
                             </span>
                             <span className="font-mono-tabular text-[10px] text-[#8B949E]">
-                              {model.langTag} ·{' '}
-                              {savedRec && savedRec.sizeBytes > 0
-                                ? `${(savedRec.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
-                                : `~${model.approxSizeMb} MB`}
+                              {model.langTag} · {sizeBadge}
                             </span>
                           </div>
                           <h4 className="text-xs font-bold text-white">
@@ -1897,7 +1955,9 @@ export function GalleryView({
                             {lang === 'bn' ? model.subtitleBn : model.subtitleEn}
                           </p>
                           <p className="truncate font-mono-tabular text-[10px] text-[#6E7681]">
-                            {model.piperModelFilename}
+                            {model.minRamGb
+                              ? `Min ${model.minRamGb}GB RAM · ${model.piperModelFilename}`
+                              : model.piperModelFilename}
                           </p>
                         </div>
 
@@ -1972,8 +2032,8 @@ export function GalleryView({
                                 <Download className="h-3.5 w-3.5" />
                                 <span>
                                   {lang === 'bn'
-                                    ? `ডাউনলোড (~${model.approxSizeMb} MB)`
-                                    : `Download (~${model.approxSizeMb} MB)`}
+                                    ? `ডাউনলোড (${sizeBadge})`
+                                    : `Download (${sizeBadge})`}
                                 </span>
                               </button>
                             )}
